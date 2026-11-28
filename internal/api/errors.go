@@ -16,6 +16,7 @@ import (
 
 	"github.com/Mag1cFall/Antigravity2API/internal/antigravity"
 	"github.com/Mag1cFall/Antigravity2API/internal/i18n"
+	"github.com/Mag1cFall/Antigravity2API/internal/intercept"
 	"github.com/Mag1cFall/Antigravity2API/internal/requestdb"
 )
 
@@ -95,8 +96,15 @@ func statusFromError(err error) int {
 	if errors.Is(err, context.DeadlineExceeded) {
 		return http.StatusGatewayTimeout
 	}
+	var blocked *intercept.BlockedError
+	if errors.As(err, &blocked) {
+		return blocked.HTTPStatus()
+	}
 	var upstream *antigravity.UpstreamError
 	if errors.As(err, &upstream) && upstream.ContentRejected() {
+		return http.StatusBadRequest
+	}
+	if refusal, ok := intercept.ClassifyUpstreamRefusal(err, true); ok && refusal.Origin == intercept.OriginUsagePolicy {
 		return http.StatusBadRequest
 	}
 	if errors.As(err, &upstream) {
@@ -457,6 +465,10 @@ func openAIErrorCode(err error) string {
 	}
 	if contextOverflow(err) {
 		return "context_length_exceeded"
+	}
+	var blocked *intercept.BlockedError
+	if errors.As(err, &blocked) {
+		return "policy_blocked"
 	}
 	var feedback *antigravity.PromptFeedbackError
 	if upstream, ok := errors.AsType[*antigravity.UpstreamError](err); errors.As(err, &feedback) || ok && upstream.ContentRejected() {

@@ -30,6 +30,7 @@ import (
 	"github.com/Mag1cFall/Antigravity2API/internal/app"
 	"github.com/Mag1cFall/Antigravity2API/internal/auth"
 	"github.com/Mag1cFall/Antigravity2API/internal/config"
+	"github.com/Mag1cFall/Antigravity2API/internal/intercept"
 	"github.com/Mag1cFall/Antigravity2API/internal/logging"
 	"github.com/Mag1cFall/Antigravity2API/internal/proxypool"
 	"github.com/Mag1cFall/Antigravity2API/internal/requestdb"
@@ -179,11 +180,16 @@ func serve(ctx context.Context, host string, cfg config.Config, overrides config
 	if len(store.Accounts()) == 0 {
 		fmt.Fprintln(os.Stderr, "没有账户，执行 antigravity2api login 添加，或在管理端添加")
 	}
-	svc, err := service.New(store, service.Options{Live: live, Ledger: ledger})
+	guard, err := intercept.Open(filepath.Join(cfg.RuntimeDir, "intercept.db"), cfg.InterceptPolicy())
 	if err != nil {
 		return err
 	}
-	return app.Serve(ctx, live, app.Deps{Service: svc, Store: store, Ledger: ledger, Logger: logger, Overrides: overrides, Host: host, UI: webui.Handler(), Restart: restart, Ready: ready})
+	defer guard.Close()
+	svc, err := service.New(store, service.Options{Live: live, Ledger: ledger, Intercept: guard})
+	if err != nil {
+		return err
+	}
+	return app.Serve(ctx, live, app.Deps{Service: svc, Store: store, Ledger: ledger, Intercept: guard, Logger: logger, Overrides: overrides, Host: host, UI: webui.Handler(), Restart: restart, Ready: ready})
 }
 
 // openAdmin 用系统浏览器打开管理端

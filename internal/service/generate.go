@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/Mag1cFall/Antigravity2API/internal/antigravity"
 	"github.com/Mag1cFall/Antigravity2API/internal/balancer"
+	"github.com/Mag1cFall/Antigravity2API/internal/intercept"
 	"github.com/Mag1cFall/Antigravity2API/internal/prompt"
 	"github.com/Mag1cFall/Antigravity2API/internal/requestdb"
 	"github.com/Mag1cFall/Antigravity2API/internal/tokencount"
@@ -166,6 +168,23 @@ func (s *Service) model(request antigravity.GenerateRequest) (antigravity.Catalo
 // 模型分流、账户选择、换号、备用请求与超时规则见 docs/development.md“选择账户”与“失败与换号”
 func (s *Service) Generate(ctx context.Context, request antigravity.GenerateRequest) (<-chan antigravity.Event, error) {
 	request.System = dropBilling(request.System)
+	device := intercept.DeviceFrom(ctx).WithExplicit(request.ClientDevice)
+	sanitizedSystem, sanitizedContents := prompt.Sanitize(request.System, request.Contents)
+	prepared, err := s.intercept.Check(device, request.Model, sanitizedSystem, sanitizedContents, request.Suffix)
+	if err != nil {
+		return nil, err
+	}
+	var refusalRecorded atomic.Bool
+	onRefusal := func(accountID string, catalog antigravity.CatalogModel, err error) {
+		if err == nil || s.intercept == nil {
+			return
+		}
+		if refusal, ok := intercept.ClassifyUpstreamRefusal(err, s.quotaAvailable(accountID, catalog)); ok {
+			if refusalRecorded.CompareAndSwap(false, true) {
+				s.intercept.RecordUpstreamRefusal(device, request.Model, prepared, refusal)
+			}
+		}
+	}
 	cfg := s.live.Load()
 	composer, err := s.composer(cfg)
 	if err != nil {
@@ -186,7 +205,7 @@ func (s *Service) Generate(ctx context.Context, request antigravity.GenerateRequ
 		return nil, &Error{Status: http.StatusBadRequest, Message: fmt.Sprintf("model %s does not fill in between prompt and suffix; suffix requires a completion model (%s)", model.ID, strings.Join(completions, ", "))}
 	}
 	if model.Kind != "" || wantsImage(request.Config) {
-		return s.generateMedia(ctx, request, model, composer.Tier())
+		return s.generateMedia(ctx, request, model, composer.Tier(), onRefusal)
 	}
 	id := identify(request)
 	session, err := s.conversations.begin(id)
@@ -259,6 +278,7 @@ func (s *Service) Generate(ctx context.Context, request antigravity.GenerateRequ
 	// settle 把失败的尝试写入账本、归还槽位并按失败原因处理账户，返回是否换账户重试
 	settle := func(stream *upstreamStream) bool {
 		trace.AddAttempt(stream.record(stream.err, antigravity.Event{}))
+		onRefusal(stream.lease.ID, stream.lease.Model, stream.err)
 		stream.lease.Release()
 		return s.fail(ctx, stream.current, stream.lease.Model, stream.err, composer.Tier())
 	}
@@ -375,7 +395,7 @@ func (s *Service) Generate(ctx context.Context, request antigravity.GenerateRequ
 		deadline.stop()
 		return nil, err
 	}
-	return s.relay(ctx, deadline, stream, open, request, id, session.Cascade, composer.Tier()), nil
+	return s.relay(ctx, deadline, stream, open, request, id, session.Cascade, composer.Tier(), onRefusal), nil
 }
 
 // upstreamStream 表示一次进行中或已开始的上游生成尝试
@@ -587,7 +607,7 @@ func (s *Service) fail(ctx context.Context, current *account, model antigravity.
 		}()
 	case reason == "MODEL_CAPACITY_EXHAUSTED":
 		slog.WarnContext(ctx, "模型容量不足，换账户重试 | 模型="+model.ID, "source", current.id)
-	case upstream.ContentRejected():
+	case upstream.ContentRejected() && s.quotaAvailable(current.id, model), isUsagePolicyRefusal(err):
 		slog.WarnContext(ctx, fmt.Sprintf("上游拒绝请求内容，不冷却账户 | 原因=%d %s %s | 系统提示档位=%s", upstream.Status, state, message, tier), "source", current.id)
 		return false
 	case upstream.Status == http.StatusTooManyRequests:
@@ -609,6 +629,12 @@ func (s *Service) fail(ctx context.Context, current *account, model antigravity.
 		return false
 	}
 	return true
+}
+
+// isUsagePolicyRefusal 判断上游错误是否为 Usage Policy / 内容策略类拒答（不含需要额度校验的无原因 429）
+func isUsagePolicyRefusal(err error) bool {
+	refusal, ok := intercept.ClassifyUpstreamRefusal(err, true)
+	return ok && refusal.Origin != intercept.OriginBare429
 }
 
 // unlicensed 判断上游错误是否为账户没有产品许可或订阅的 403
@@ -693,6 +719,9 @@ func violated(upstream *antigravity.UpstreamError) bool {
 // CountTokens 以与生成相同的模型、会话与系统提示估算请求的输入 token 数
 // Gemini 与 Claude 族命中同会话前缀时复用上次上游用量并只估算新增 contents，GPT-OSS 族计整封请求
 func (s *Service) CountTokens(ctx context.Context, request antigravity.GenerateRequest) (int64, error) {
+	if err := s.intercept.CheckDevice(intercept.DeviceFrom(ctx).WithExplicit(request.ClientDevice)); err != nil {
+		return 0, err
+	}
 	request.System = dropBilling(request.System)
 	composer, err := s.composer(s.live.Load())
 	if err != nil {
@@ -761,7 +790,7 @@ func skip(request antigravity.GenerateRequest, tried map[string]bool, enabled fu
 
 // relay 转发上游尝试的事件，按阶段处理备用接管、重新生成、断流续写与会话写回
 // 重新生成、续写次数上限、函数调用暂存与异常结束规则见 docs/development.md“失败与换号”
-func (s *Service) relay(ctx context.Context, deadline *watchdog, stream *upstreamStream, open func(error, string, *output) (*upstreamStream, error), request antigravity.GenerateRequest, id identity, cascade string, tier prompt.Tier) <-chan antigravity.Event {
+func (s *Service) relay(ctx context.Context, deadline *watchdog, stream *upstreamStream, open func(error, string, *output) (*upstreamStream, error), request antigravity.GenerateRequest, id identity, cascade string, tier prompt.Tier, onRefusal func(string, antigravity.CatalogModel, error)) <-chan antigravity.Event {
 	events := make(chan antigravity.Event)
 	// send 把事件交给客户端，首个正文、媒体或函数调用记入账本的首次输出时刻
 	send := func(event antigravity.Event) {
@@ -864,6 +893,13 @@ func (s *Service) relay(ctx context.Context, deadline *watchdog, stream *upstrea
 				}
 			}
 			record := stream.record(err, final)
+			if !regenerate && onRefusal != nil {
+				if err != nil {
+					onRefusal(stream.lease.ID, stream.lease.Model, err)
+				} else if final.Kind == antigravity.EventFinish && final.Err != nil {
+					onRefusal(stream.lease.ID, stream.lease.Model, final.Err)
+				}
+			}
 			switched := !regenerate && err != nil && s.fail(ctx, stream.current, stream.lease.Model, err, tier)
 			if regenerate || switched && open != nil && !delivered && ctx.Err() == nil {
 				record.Usage = reported

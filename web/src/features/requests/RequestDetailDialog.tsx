@@ -103,6 +103,7 @@ function DetailBody({ detail }: { detail: RequestDetail }) {
   }
   const phaseNames: Record<string, string> = {
     request: m.phaseRequest,
+    intercept: m.phaseIntercept,
     internal: m.phaseInternal,
     routing: m.phaseRouting,
     network: m.phaseNetwork,

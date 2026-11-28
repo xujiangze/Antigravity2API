@@ -87,6 +87,12 @@ export const router = createBrowserRouter([
             ],
           },
           {
+            path: 'intercept',
+            lazy: async () => ({
+              Component: (await import('@/features/intercept/InterceptPage')).InterceptPage,
+            }),
+          },
+          {
             path: 'settings/:section?',
             lazy: async () => ({
               Component: (await import('@/features/settings/SettingsPage')).SettingsPage,

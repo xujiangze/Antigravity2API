@@ -148,6 +148,8 @@ type GenerateRequest struct {
 	AccountID string           `json:"account_id,omitempty"`
 	// Accounts 非空时只用其中的账户，为请求 API key 绑定的账户
 	Accounts []string `json:"-"`
+	// ClientDevice 为协议请求体中提取的显式客户端设备标识（如 metadata.user_id.device_id 或 user）
+	ClientDevice string `json:"-"`
 	// Suffix 为补全请求中光标之后的文字
 	Suffix string `json:"suffix,omitempty"`
 	// Unary 标记非流式请求，生成结束后才输出

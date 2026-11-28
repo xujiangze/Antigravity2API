@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Mag1cFall/Antigravity2API/internal/intercept"
 	"github.com/Mag1cFall/Antigravity2API/internal/prompt"
 	"github.com/Mag1cFall/Antigravity2API/internal/robustio"
 )
@@ -36,6 +37,15 @@ var Keys = []string{
 	"SYSTEM_PROMPT_TEMPLATE",
 	"SYSTEM_PROMPT_USER_TEMPLATE",
 	"REJECTED_RULES",
+	"INTERCEPT_ENABLED",
+	"INTERCEPT_HARD_RULES_ENABLED",
+	"INTERCEPT_HARD_RULES",
+	"INTERCEPT_SIMILARITY_ENABLED",
+	"INTERCEPT_SIMILARITY",
+	"INTERCEPT_DEVICE_BAN_ENABLED",
+	"INTERCEPT_STRIKE_LIMIT",
+	"INTERCEPT_STRIKE_WINDOW",
+	"INTERCEPT_EXEMPT_LOOPBACK",
 	"MODEL_MAPPING",
 	"MEDIA_OUTPUT",
 	"MEDIA_BASE_URL",
@@ -105,6 +115,24 @@ type Config struct {
 	SystemPromptUserTemplate string
 	// RejectedRules 是与上游拒绝句列表合并使用的自定义规则，语法同 rules/rejected.txt
 	RejectedRules string
+	// InterceptEnabled 控制选号出站前的前置风控总开关
+	InterceptEnabled bool
+	// InterceptHardRulesEnabled 控制本地硬规则拦截开关
+	InterceptHardRulesEnabled bool
+	// InterceptHardRules 是自定义硬规则文本，语法同 rules/rejected.txt
+	InterceptHardRules string
+	// InterceptSimilarityEnabled 控制拒答缓存 MinHash 近似拦截开关
+	InterceptSimilarityEnabled bool
+	// InterceptSimilarity 是近似拦截阈值百分比，取 80、85、90 或 95
+	InterceptSimilarity int
+	// InterceptDeviceBanEnabled 控制客户端设备多次违规自动封禁开关
+	InterceptDeviceBanEnabled bool
+	// InterceptStrikeLimit 是统计窗口内触发封禁客户端设备的违规记次上限
+	InterceptStrikeLimit int
+	// InterceptStrikeWindow 是统计客户端设备违规记次的滑动时间窗口
+	InterceptStrikeWindow time.Duration
+	// InterceptExemptLoopback 为真时本机无转发头的回环直连免封设备（硬规则与拒答缓存照常拦截）
+	InterceptExemptLoopback bool
 	// ModelMapping 是客户端模型名到目录模型 ID 的映射，按书写顺序匹配
 	ModelMapping []ModelAlias
 	// MediaOutput 是 Chat、Messages 正文与 Images url 格式中生成媒体的输出方式
@@ -162,8 +190,16 @@ func Default() Config {
 		RuntimeDir:               "runtime",
 		SystemPrompt:             "full",
 		SystemPromptTemplate:     prompt.Builtins[prompt.TierMedium].System,
-		SystemPromptUserTemplate: prompt.Builtins[prompt.TierMedium].User,
-		MediaOutput:              "inline",
+		SystemPromptUserTemplate:   prompt.Builtins[prompt.TierMedium].User,
+		InterceptEnabled:           true,
+		InterceptHardRulesEnabled:  true,
+		InterceptSimilarityEnabled: true,
+		InterceptSimilarity:        90,
+		InterceptDeviceBanEnabled:  true,
+		InterceptStrikeLimit:       3,
+		InterceptStrikeWindow:      24 * time.Hour,
+		InterceptExemptLoopback:    true,
+		MediaOutput:                "inline",
 		AccountConcurrency:       2,
 		RoutingStrategy:          "round-robin",
 		RequestTimeout:           5 * time.Minute,
@@ -273,6 +309,17 @@ func (c *Config) Set(values map[string]string) error {
 	if value, ok := values["REJECTED_RULES"]; ok {
 		c.RejectedRules = value
 	}
+	boolean("INTERCEPT_ENABLED", &c.InterceptEnabled)
+	boolean("INTERCEPT_HARD_RULES_ENABLED", &c.InterceptHardRulesEnabled)
+	if value, ok := values["INTERCEPT_HARD_RULES"]; ok {
+		c.InterceptHardRules = value
+	}
+	boolean("INTERCEPT_SIMILARITY_ENABLED", &c.InterceptSimilarityEnabled)
+	integer("INTERCEPT_SIMILARITY", &c.InterceptSimilarity)
+	boolean("INTERCEPT_DEVICE_BAN_ENABLED", &c.InterceptDeviceBanEnabled)
+	integer("INTERCEPT_STRIKE_LIMIT", &c.InterceptStrikeLimit)
+	duration("INTERCEPT_STRIKE_WINDOW", &c.InterceptStrikeWindow)
+	boolean("INTERCEPT_EXEMPT_LOOPBACK", &c.InterceptExemptLoopback)
 	if value, ok := values["MODEL_MAPPING"]; ok && err == nil {
 		c.ModelMapping, err = parseModelMapping(value)
 	}
@@ -323,7 +370,16 @@ func (c Config) Values() map[string]string {
 		"SYSTEM_PROMPT":               c.SystemPrompt,
 		"SYSTEM_PROMPT_TEMPLATE":      c.SystemPromptTemplate,
 		"SYSTEM_PROMPT_USER_TEMPLATE": c.SystemPromptUserTemplate,
-		"REJECTED_RULES":              c.RejectedRules,
+		"REJECTED_RULES":               c.RejectedRules,
+		"INTERCEPT_ENABLED":            strconv.FormatBool(c.InterceptEnabled),
+		"INTERCEPT_HARD_RULES_ENABLED": strconv.FormatBool(c.InterceptHardRulesEnabled),
+		"INTERCEPT_HARD_RULES":         c.InterceptHardRules,
+		"INTERCEPT_SIMILARITY_ENABLED": strconv.FormatBool(c.InterceptSimilarityEnabled),
+		"INTERCEPT_SIMILARITY":         strconv.Itoa(c.InterceptSimilarity),
+		"INTERCEPT_DEVICE_BAN_ENABLED": strconv.FormatBool(c.InterceptDeviceBanEnabled),
+		"INTERCEPT_STRIKE_LIMIT":       strconv.Itoa(c.InterceptStrikeLimit),
+		"INTERCEPT_STRIKE_WINDOW":      formatDuration(c.InterceptStrikeWindow),
+		"INTERCEPT_EXEMPT_LOOPBACK":    strconv.FormatBool(c.InterceptExemptLoopback),
 		"MODEL_MAPPING":               formatModelMapping(c.ModelMapping),
 		"MEDIA_OUTPUT":                c.MediaOutput,
 		"MEDIA_BASE_URL":              c.MediaBaseURL,
@@ -418,6 +474,30 @@ var checks = []struct {
 		}
 		return nil
 	}},
+	{[]string{"INTERCEPT_HARD_RULES"}, func(c Config) error {
+		if _, err := intercept.ParseHardRules(c.InterceptHardRules); err != nil {
+			return fmt.Errorf("INTERCEPT_HARD_RULES 无效: %w", err)
+		}
+		return nil
+	}},
+	{[]string{"INTERCEPT_SIMILARITY"}, func(c Config) error {
+		if !slices.Contains(intercept.SimilarityChoices, c.InterceptSimilarity) {
+			return fmt.Errorf("INTERCEPT_SIMILARITY 必须是 80、85、90 或 95")
+		}
+		return nil
+	}},
+	{[]string{"INTERCEPT_STRIKE_LIMIT"}, func(c Config) error {
+		if c.InterceptStrikeLimit <= 0 {
+			return fmt.Errorf("INTERCEPT_STRIKE_LIMIT 必须是正整数")
+		}
+		return nil
+	}},
+	{[]string{"INTERCEPT_STRIKE_WINDOW"}, func(c Config) error {
+		if c.InterceptStrikeWindow < time.Minute {
+			return fmt.Errorf("INTERCEPT_STRIKE_WINDOW 不能小于 1m")
+		}
+		return nil
+	}},
 	{[]string{"MEDIA_OUTPUT"}, func(c Config) error {
 		if !slices.Contains(mediaOutputs, c.MediaOutput) {
 			return fmt.Errorf("MEDIA_OUTPUT 必须是 %s", strings.Join(mediaOutputs, "、"))
@@ -490,6 +570,21 @@ var checks = []struct {
 		}
 		return nil
 	}},
+}
+
+// InterceptPolicy 返回当前配置对应的风控拦截策略
+func (c Config) InterceptPolicy() intercept.Policy {
+	return intercept.Policy{
+		Enabled:           c.InterceptEnabled,
+		HardRulesEnabled:  c.InterceptHardRulesEnabled,
+		HardRules:         c.InterceptHardRules,
+		SimilarityEnabled: c.InterceptSimilarityEnabled,
+		Similarity:        c.InterceptSimilarity,
+		DeviceBanEnabled:  c.InterceptDeviceBanEnabled,
+		StrikeLimit:       c.InterceptStrikeLimit,
+		StrikeWindow:      c.InterceptStrikeWindow,
+		ExemptLoopback:    c.InterceptExemptLoopback,
+	}
 }
 
 // Validate 校验配置能否用于启动服务

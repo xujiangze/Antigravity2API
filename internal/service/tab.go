@@ -10,14 +10,14 @@ import (
 )
 
 // complete 以请求正文为光标前的文字、Suffix 为光标后的文字发出编辑器版 Tab 补全请求，读完上游流后输出光标处插入的文字
-func (s *Service) complete(ctx context.Context, request antigravity.GenerateRequest, model antigravity.CatalogModel, tier prompt.Tier) (<-chan antigravity.Event, error) {
+func (s *Service) complete(ctx context.Context, request antigravity.GenerateRequest, model antigravity.CatalogModel, tier prompt.Tier, onRefusal func(string, antigravity.CatalogModel, error)) (<-chan antigravity.Event, error) {
 	var prefix strings.Builder
 	for _, content := range request.Contents {
 		for _, part := range content.Parts {
 			prefix.WriteString(part.Text)
 		}
 	}
-	return s.dispatch(ctx, request, model, conversation{}, identity{}, "tab", 0, tier, func(deadline context.Context, current *account, catalog antigravity.CatalogModel) (<-chan antigravity.Event, *antigravity.Exchange, error) {
+	return s.dispatch(ctx, request, model, conversation{}, identity{}, "tab", 0, tier, onRefusal, func(deadline context.Context, current *account, catalog antigravity.CatalogModel) (<-chan antigravity.Event, *antigravity.Exchange, error) {
 		file := antigravity.NewTabFile(current.device, prefix.String(), request.Suffix)
 		envelope := antigravity.BuildTabEnvelope(current.client.Project(), catalog, file, time.Now().In(current.device.Location()))
 		upstream, exchange, err := current.client.StreamGenerateContent(deadline, envelope)

@@ -114,6 +114,10 @@ func TestValidateRejects(t *testing.T) {
 		"超时为零":       func(c *Config) { c.RequestTimeout = 0 },
 		"未知日志格式":     func(c *Config) { c.LogFormat = "xml" },
 		"开启登录缺密码":    func(c *Config) { c.AdminAuthEnabled = true },
+		"相似度阈值非法":   func(c *Config) { c.InterceptSimilarity = 75 },
+		"违规上限为零":    func(c *Config) { c.InterceptStrikeLimit = 0 },
+		"违规窗口过短":    func(c *Config) { c.InterceptStrikeWindow = 30 * time.Second },
+		"硬规则正则无效":   func(c *Config) { c.InterceptHardRules = "/[invalid/" },
 	}
 	for name, mutate := range cases {
 		cfg := Default()

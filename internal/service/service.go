@@ -26,6 +26,7 @@ import (
 	"github.com/Mag1cFall/Antigravity2API/internal/auth"
 	"github.com/Mag1cFall/Antigravity2API/internal/balancer"
 	"github.com/Mag1cFall/Antigravity2API/internal/config"
+	"github.com/Mag1cFall/Antigravity2API/internal/intercept"
 	"github.com/Mag1cFall/Antigravity2API/internal/prompt"
 	"github.com/Mag1cFall/Antigravity2API/internal/proxypool"
 	"github.com/Mag1cFall/Antigravity2API/internal/requestdb"
@@ -33,10 +34,11 @@ import (
 
 var _ antigravity.Service = (*Service)(nil)
 
-// Options 表示服务的依赖：Live 为实时配置，每次请求读取；Ledger 为请求账本，记录额度快照
+// Options 表示服务的依赖：Live 为实时配置，每次请求读取；Ledger 为请求账本，记录额度快照；Intercept 为前置风控引擎
 type Options struct {
-	Live   *atomic.Pointer[config.Config]
-	Ledger *requestdb.Store
+	Live      *atomic.Pointer[config.Config]
+	Ledger    *requestdb.Store
+	Intercept *intercept.Engine
 }
 
 // AccountStatus 表示管理端展示的账户状态，Cooldown 为各额度组或模型的不可用截止时间，Quota 为两组额度桶
@@ -64,6 +66,7 @@ type Service struct {
 	store         *auth.Store
 	live          *atomic.Pointer[config.Config]
 	ledger        *requestdb.Store
+	intercept     *intercept.Engine
 	pool          *balancer.Pool
 	conversations *conversations
 	mu            sync.Mutex
@@ -133,6 +136,7 @@ func New(store *auth.Store, options Options) (*Service, error) {
 		store:         store,
 		live:          options.Live,
 		ledger:        options.Ledger,
+		intercept:     options.Intercept,
 		pool:          pool,
 		conversations: conversations,
 		accounts:      make(map[string]*account),
@@ -155,6 +159,32 @@ func New(store *auth.Store, options Options) (*Service, error) {
 // markLaunched 结束启动期间的等待
 func (s *Service) markLaunched() {
 	s.launchOnce.Do(func() { close(s.launched) })
+}
+
+// quotaAvailable 判断账户当前在 model 所属额度组上是否仍有可用余量；未读取过额度摘要时按有余量处理
+func (s *Service) quotaAvailable(id string, model antigravity.CatalogModel) bool {
+	now := time.Now()
+	if reset, err := time.Parse(time.RFC3339, model.QuotaInfo.ResetTime); err == nil && model.QuotaInfo.RemainingFraction <= 0 && reset.After(now) {
+		return false
+	}
+	s.mu.Lock()
+	read, ok := s.quotas[id]
+	s.mu.Unlock()
+	if !ok {
+		return true
+	}
+	target := model.QuotaGroup()
+	for _, group := range read.summary.Groups {
+		for _, bucket := range group.Buckets {
+			if antigravity.BucketGroup(bucket.BucketID) != target {
+				continue
+			}
+			if reset, err := time.Parse(time.RFC3339, bucket.ResetTime); err == nil && bucket.RemainingFraction <= 0 && reset.After(now) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // WaitLaunch 在服务启动后还没有就绪账户且首次刷新未结束时等待，ctx 结束时返回

@@ -10,6 +10,7 @@ import {
   Moon,
   Plug,
   Settings,
+  ShieldAlert,
   Square,
   Sun,
   Users,
@@ -177,6 +178,7 @@ export function Header({ minimal = false }: { minimal?: boolean }) {
     { to: '/connect', label: m.connect, icon: Plug },
     { to: '/models', label: m.models, icon: Boxes },
     { to: '/requests', label: m.requests, icon: History },
+    { to: '/intercept', label: m.intercept, icon: ShieldAlert },
     { to: '/settings', label: m.settings, icon: Settings },
   ]
   const themeLabel = theme === 'dark' ? m.themeToLight : m.themeToDark

@@ -1,0 +1,387 @@
+package intercept
+
+import (
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/hex"
+	"regexp"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/Mag1cFall/Antigravity2API/internal/antigravity"
+)
+
+const (
+	// SignatureSlots 是 MinHash 签名的槽位数
+	SignatureSlots = 128
+	// MinSimilarityRunes 是生成近似签名的最短归一化字符数，更短的文本只做精确匹配
+	MinSimilarityRunes = 512
+	// shingleRunes 是单个字符 shingle 的长度
+	shingleRunes = 24
+	// shingleStep 是相邻 shingle 的默认步长
+	shingleStep = 12
+	// maxShingles 是单篇文本采样的最大 shingle 数，超长文本自动加大步长
+	maxShingles = 4096
+	// maxBase64Candidates 是单段文本最多尝试解码的 Base64 片段数
+	maxBase64Candidates = 16
+	// maxBase64DecodedBytes 是单个 Base64 片段解码的长度上限
+	maxBase64DecodedBytes = 16 << 10
+	// previewMaxRunes 是管理端展示的提示词摘要字符上限
+	previewMaxRunes = 240
+)
+
+// Signature 是 128 槽 MinHash 签名
+type Signature [SignatureSlots]uint32
+
+var (
+	// envHeadingPattern 匹配 # Environment 环境块标题行
+	envHeadingPattern = regexp.MustCompile(`^[ \t]*#\s+Environment\b`)
+	// envMetaPattern 匹配 # Environment 块内紧跟的环境说明与列表行
+	envMetaPattern = regexp.MustCompile(`^[ \t]*(?:#\s+Environment\b.*|You have been invoked in the following environment:\s*|-\s+\S.*)$`)
+	// backslashSpacePattern 匹配反斜杠后的空白
+	backslashSpacePattern = regexp.MustCompile(`\\\s+`)
+	// base64TokenPattern 匹配正文中长度至少 24 的疑似 Base64 片段
+	base64TokenPattern = regexp.MustCompile(`[A-Za-z0-9+/_-]{24,}={0,2}`)
+)
+
+// PreparedPrompt 是从请求提取并清洗后的双轨文本、哈希、近似签名与预览摘要
+type PreparedPrompt struct {
+	// SystemClean 是剥离上游拒绝句、计费头与闭合提醒后的客户端系统提示原文
+	SystemClean string
+	// UserClean 是剥离上游拒绝句、工具结果与闭合提醒并去重后的用户轮原文
+	UserClean string
+	// SystemNorm 与 UserNorm 是归一化后的小写文本
+	SystemNorm string
+	UserNorm   string
+	// SystemScan 与 UserScan 是在清洗文本基础上附加解码后可读 Base64 内容的硬规则扫描文本
+	SystemScan string
+	UserScan   string
+	// CombinedHash 是 SystemNorm + UserNorm 的精确 SHA-256，用作重试去重键与联合精确指纹
+	CombinedHash string
+	// UserHash 与 SystemHash 分别是 User 轨与 System 轨的独立精确 SHA-256（对应轨为空时为空串）
+	UserHash   string
+	SystemHash string
+	// UserSig 与 SystemSig 分别是达到最短长度阈值时的 128 槽 MinHash 签名
+	UserSig   *Signature
+	SystemSig *Signature
+	// UserPreview 与 SystemPreview 分别是最新用户提问与客户端系统提示的短摘要
+	UserPreview   string
+	SystemPreview string
+}
+
+// PreparePrompt 从经拒绝句擦除后的客户端系统提示与规范消息构建双轨特征
+// 只提取客户端系统提示与 user 轮文本，跳过 assistant 轮与工具调用/工具结果
+func PreparePrompt(sanitizedSystem string, sanitizedContents []antigravity.Content, suffix string) PreparedPrompt {
+	sysClean := CleanSegment(dropBillingHeader(sanitizedSystem))
+	sysNorm := NormalizeText(sysClean)
+
+	var rawTurns []string
+	var normTurns []string
+	seen := make(map[string]bool)
+	for _, content := range sanitizedContents {
+		if content.Role != antigravity.RoleUser {
+			continue
+		}
+		var parts []string
+		for _, part := range content.Parts {
+			if part.Thought || part.FunctionCall != nil || part.FunctionResult != nil || part.Text == "" {
+				continue
+			}
+			parts = append(parts, part.Text)
+		}
+		if len(parts) == 0 {
+			continue
+		}
+		cleaned := CleanSegment(strings.Join(parts, "\n"))
+		norm := NormalizeText(cleaned)
+		if norm == "" || seen[norm] {
+			continue
+		}
+		seen[norm] = true
+		rawTurns = append(rawTurns, cleaned)
+		normTurns = append(normTurns, norm)
+	}
+	if suffixClean := CleanSegment(suffix); suffixClean != "" {
+		if norm := NormalizeText(suffixClean); norm != "" && !seen[norm] {
+			rawTurns = append(rawTurns, suffixClean)
+			normTurns = append(normTurns, norm)
+		}
+	}
+
+	userClean := strings.Join(rawTurns, "\n")
+	// 多轮对话时把最新一条用户提问再附在归一化文档末尾，避免超长历史冲淡当前轮意图
+	if len(normTurns) > 1 {
+		normTurns = append(normTurns, normTurns[len(normTurns)-1])
+	}
+	userNorm := strings.Join(normTurns, "\n")
+
+	var out PreparedPrompt
+	out.SystemClean = sysClean
+	out.UserClean = userClean
+	out.SystemNorm = sysNorm
+	out.UserNorm = userNorm
+	out.SystemScan = appendExpandedBase64(sysClean)
+	out.UserScan = appendExpandedBase64(userClean)
+
+	if sysNorm != "" || userNorm != "" {
+		out.CombinedHash = hashTag("combined", sysNorm, userNorm)
+	}
+	if userNorm != "" {
+		out.UserHash = hashTag("user", userNorm)
+		out.UserSig = ComputeSignature(userNorm)
+	}
+	if sysNorm != "" {
+		out.SystemHash = hashTag("system", sysNorm)
+		out.SystemSig = ComputeSignature(sysNorm)
+	}
+	if len(rawTurns) > 0 {
+		out.UserPreview = truncatePreview(rawTurns[len(rawTurns)-1])
+	}
+	if sysClean != "" {
+		out.SystemPreview = truncatePreview(sysClean)
+	}
+	return out
+}
+
+// CleanSegment 剥离已闭合的 <system-reminder>、<environment_details> 块及紧接的 # Environment 元数据行（未闭合标签与空行后的用户正文原样保留）
+func CleanSegment(text string) string {
+	if text == "" {
+		return ""
+	}
+	cleaned := stripClosedTag(text, "<system-reminder>", "</system-reminder>")
+	cleaned = stripClosedTag(cleaned, "<environment_details>", "</environment_details>")
+	lines := strings.Split(cleaned, "\n")
+	out := make([]string, 0, len(lines))
+	dropping := false
+	for _, line := range lines {
+		if !dropping {
+			if envHeadingPattern.MatchString(line) {
+				dropping = true
+			} else {
+				out = append(out, line)
+			}
+			continue
+		}
+		if strings.TrimSpace(line) == "" || !envMetaPattern.MatchString(line) {
+			dropping = false
+			out = append(out, line)
+		}
+	}
+	return strings.TrimSpace(strings.Join(out, "\n"))
+}
+
+func stripClosedTag(text, openTag, closeTag string) string {
+	lowerOpen, lowerClose := strings.ToLower(openTag), strings.ToLower(closeTag)
+	if !strings.Contains(strings.ToLower(text), lowerOpen) {
+		return text
+	}
+	var b strings.Builder
+	rest := text
+	for {
+		openIdx := indexCaseFold(rest, lowerOpen)
+		if openIdx < 0 {
+			b.WriteString(rest)
+			break
+		}
+		b.WriteString(rest[:openIdx])
+		after := rest[openIdx+len(openTag):]
+		closeIdx := indexCaseFold(after, lowerClose)
+		if closeIdx < 0 {
+			b.WriteString(rest[openIdx:])
+			break
+		}
+		b.WriteByte(' ')
+		rest = after[closeIdx+len(closeTag):]
+	}
+	return b.String()
+}
+
+func indexCaseFold(s, lowerNeedle string) int {
+	if len(s) < len(lowerNeedle) {
+		return -1
+	}
+	return strings.Index(strings.ToLower(s), lowerNeedle)
+}
+
+// NormalizeText 小写化并折叠连续空白，供精确指纹与 MinHash 计算共用
+func NormalizeText(text string) string {
+	if text == "" {
+		return ""
+	}
+	lowered := strings.ToLower(text)
+	collapsed := strings.Join(strings.Fields(lowered), " ")
+	collapsed = backslashSpacePattern.ReplaceAllString(collapsed, `\`)
+	return strings.TrimSpace(collapsed)
+}
+
+// ComputeSignature 计算归一化文本的 128 槽 MinHash 签名；不足 MinSimilarityRunes 字符时返回 nil
+func ComputeSignature(normalized string) *Signature {
+	runes := []rune(NormalizeText(normalized))
+	if len(runes) < MinSimilarityRunes {
+		return nil
+	}
+	var sig Signature
+	for i := range sig {
+		sig[i] = 0xffffffff
+	}
+	for _, gram := range buildShingles(runes) {
+		h1 := fnv1a32(gram, 0x811c9dc5)
+		h2 := fnv1a32(gram, fnv1a32("\x01", 0x811c9dc5)) | 1
+		for slot := range SignatureSlots {
+			mixed := h1 + uint32(slot)*h2
+			if mixed < sig[slot] {
+				sig[slot] = mixed
+			}
+		}
+	}
+	return &sig
+}
+
+// Similarity 返回两个 128 槽 MinHash 签名的估计 Jaccard 相似度（0 到 1）
+func Similarity(left, right *Signature) float64 {
+	if left == nil || right == nil {
+		return 0
+	}
+	same := 0
+	for i := range SignatureSlots {
+		if left[i] == right[i] {
+			same++
+		}
+	}
+	return float64(same) / float64(SignatureSlots)
+}
+
+// EncodeSignature 把签名编码为 512 字节小端二进制以便存入 SQLite
+func EncodeSignature(sig *Signature) []byte {
+	if sig == nil {
+		return nil
+	}
+	buf := make([]byte, SignatureSlots*4)
+	for i, v := range sig {
+		binary.LittleEndian.PutUint32(buf[i*4:], v)
+	}
+	return buf
+}
+
+// DecodeSignature 从 512 字节小端二进制还原签名，长度不符时返回 nil
+func DecodeSignature(raw []byte) *Signature {
+	if len(raw) != SignatureSlots*4 {
+		return nil
+	}
+	var sig Signature
+	for i := range SignatureSlots {
+		sig[i] = binary.LittleEndian.Uint32(raw[i*4:])
+	}
+	return &sig
+}
+
+func buildShingles(runes []rune) []string {
+	if len(runes) <= shingleRunes {
+		return []string{string(runes)}
+	}
+	rawCount := (len(runes)-shingleRunes)/shingleStep + 1
+	stride := 1
+	if rawCount > maxShingles {
+		stride = (rawCount + maxShingles - 1) / maxShingles
+	}
+	step := shingleStep * stride
+	out := make([]string, 0, min(rawCount, maxShingles+1))
+	for i := 0; i+shingleRunes <= len(runes); i += step {
+		out = append(out, string(runes[i:i+shingleRunes]))
+	}
+	return out
+}
+
+func fnv1a32(text string, seed uint32) uint32 {
+	hash := seed
+	for i := 0; i < len(text); i++ {
+		hash ^= uint32(text[i])
+		hash *= 0x01000193
+	}
+	return hash
+}
+
+func hashTag(tag string, parts ...string) string {
+	h := sha256.New()
+	h.Write([]byte(tag))
+	for _, p := range parts {
+		h.Write([]byte{0})
+		h.Write([]byte(p))
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+func truncatePreview(text string) string {
+	collapsed := strings.Join(strings.Fields(text), " ")
+	runes := []rune(collapsed)
+	if len(runes) <= previewMaxRunes {
+		return collapsed
+	}
+	return string(runes[:previewMaxRunes]) + "…"
+}
+
+func dropBillingHeader(system string) string {
+	const prefix = "x-anthropic-billing-header:"
+	trimmed := strings.TrimSpace(system)
+	if !strings.HasPrefix(trimmed, prefix) {
+		return system
+	}
+	_, rest, found := strings.Cut(trimmed, "\n")
+	if !found {
+		return ""
+	}
+	return strings.TrimLeft(rest, "\r\n")
+}
+
+// appendExpandedBase64 尝试解码正文中可读的 UTF-8 Base64 片段并附在末尾，防止以 Base64 编码绕过硬规则
+func appendExpandedBase64(text string) string {
+	if len(text) < 24 {
+		return text
+	}
+	matches := base64TokenPattern.FindAllString(text, maxBase64Candidates)
+	if len(matches) == 0 {
+		return text
+	}
+	var decodedParts []string
+	for _, token := range matches {
+		if len(token) > maxBase64DecodedBytes*4/3 {
+			continue
+		}
+		decoded := tryDecodeReadableBase64(token)
+		if decoded != "" {
+			decodedParts = append(decodedParts, decoded)
+		}
+	}
+	if len(decodedParts) == 0 {
+		return text
+	}
+	return text + "\n" + strings.Join(decodedParts, "\n")
+}
+
+func tryDecodeReadableBase64(token string) string {
+	trimmed := strings.TrimRight(token, "=")
+	if len(trimmed) < 16 {
+		return ""
+	}
+	encodings := []*base64.Encoding{base64.RawStdEncoding, base64.RawURLEncoding}
+	for _, enc := range encodings {
+		data, err := enc.DecodeString(trimmed)
+		if err != nil || len(data) < 12 || len(data) > maxBase64DecodedBytes || !utf8.Valid(data) {
+			continue
+		}
+		text := string(data)
+		total, printable := 0, 0
+		for _, r := range text {
+			total++
+			if unicode.IsPrint(r) || r == '\n' || r == '\r' || r == '\t' {
+				printable++
+			}
+		}
+		if total >= 8 && printable*100 >= total*85 {
+			return text
+		}
+	}
+	return ""
+}

@@ -319,7 +319,12 @@ func (t *Trace) Finish(at time.Time, status int, cause error, message string, ca
 		if status < http.StatusBadRequest {
 			row.Status = errorStatus(t.err)
 		}
-		row.ErrorPhase = t.phase(row.Status)
+		var phased interface{ ErrorPhase() string }
+		if errors.As(t.err, &phased) && phased.ErrorPhase() != "" {
+			row.ErrorPhase = phased.ErrorPhase()
+		} else {
+			row.ErrorPhase = t.phase(row.Status)
+		}
 	case reason == "MAX_TOKENS":
 		row.State = StateLimited
 	case reason != "" && reason != "STOP":
@@ -338,6 +343,10 @@ func (t *Trace) Finish(at time.Time, status int, cause error, message string, ca
 	if count := len(row.Attempts); count != 0 {
 		last := row.Attempts[count-1]
 		row.UpstreamStatus, row.ErrorCode = last.Status, last.Code
+	}
+	var coded interface{ ErrorCode() string }
+	if row.ErrorCode == "" && errors.As(t.err, &coded) {
+		row.ErrorCode = coded.ErrorCode()
 	}
 	entry := Entry{Row: row}
 	if capture || row.State == StateFailed {

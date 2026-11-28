@@ -14,6 +14,7 @@ type completionRequest struct {
 	Model         string          `json:"model"`
 	Prompt        json.RawMessage `json:"prompt"`
 	Suffix        string          `json:"suffix"`
+	User          string          `json:"user"`
 	Stream        bool            `json:"stream"`
 	StreamOptions struct {
 		IncludeUsage bool `json:"include_usage"`
@@ -52,8 +53,9 @@ func (s *server) handleCompletions(w http.ResponseWriter, r *http.Request) {
 	id := newID("cmpl")
 	generate := func() (<-chan antigravity.Event, error) {
 		return s.service.Generate(r.Context(), antigravity.GenerateRequest{
-			ID:       id,
-			Model:    request.Model,
+			ID:           id,
+			Model:        request.Model,
+			ClientDevice: request.User,
 			Contents: []antigravity.Content{{Role: antigravity.RoleUser, Parts: []antigravity.Part{{Text: prompt}}}},
 			Suffix:   request.Suffix,
 			Unary:    !request.Stream || s.fakeStream(),

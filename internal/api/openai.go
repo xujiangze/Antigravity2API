@@ -241,6 +241,7 @@ func (s *server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	generateRequest.Session = clientSession(r, append(append([]string{r.Header.Get("session_id"), r.Header.Get("conversation_id")}, headerSessions(r)...), request.PromptCacheKey, request.User)...)
+	generateRequest.ClientDevice = request.User
 	count := 1
 	if request.N != nil {
 		count = int(*request.N)

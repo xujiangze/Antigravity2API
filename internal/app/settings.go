@@ -82,6 +82,10 @@ func (s *server) updateSettings(w http.ResponseWriter, r *http.Request) {
 	s.auth.update(running)
 	s.deps.Service.SetProxies(running.Proxies())
 	s.rejected.apply()
+	if err := s.deps.Intercept.Configure(running.InterceptPolicy()); err != nil {
+		writeError(w, http.StatusInternalServerError, "settings_apply_failed", err.Error())
+		return
+	}
 	slog.InfoContext(r.Context(), "服务配置已保存 | 变更="+strings.Join(saved.Changed(cfg), ","), "source", "service")
 	writeJSON(w, http.StatusOK, s.settings(cfg))
 }

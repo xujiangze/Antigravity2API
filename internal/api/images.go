@@ -282,9 +282,10 @@ func (s *server) writeOpenAIImages(w http.ResponseWriter, r *http.Request, reque
 		return true
 	}
 	results, err := s.generateImages(r.Context(), antigravity.GenerateRequest{
-		ID:       newID("img"),
-		Model:    request.Model,
-		Session:  headerSession(r),
+		ID:           newID("img"),
+		Model:        request.Model,
+		Session:      headerSession(r),
+		ClientDevice: cmp.Or(request.SafetyIdentifier, request.User),
 		Contents: []antigravity.Content{{Role: antigravity.RoleUser, Parts: append([]antigravity.Part{{Text: request.Prompt}}, inputs...)}},
 		Config:   antigravity.GenerationConfig{ResponseModalities: []string{"IMAGE"}, ImageConfig: config},
 	}, request.N)

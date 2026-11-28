@@ -17,6 +17,7 @@ import (
 
 	"github.com/Mag1cFall/Antigravity2API/internal/antigravity"
 	"github.com/Mag1cFall/Antigravity2API/internal/api"
+	"github.com/Mag1cFall/Antigravity2API/internal/intercept"
 	"github.com/Mag1cFall/Antigravity2API/internal/logging"
 	"github.com/Mag1cFall/Antigravity2API/internal/requestdb"
 )
@@ -227,9 +228,10 @@ func (s *server) recordPublic(next http.Handler) http.Handler {
 		}
 		started := time.Now()
 		id := logging.RequestID(r.Context())
+		device := intercept.ResolveDevice(r, key)
 		trace := requestdb.NewTrace(started, requestdb.Row{
 			ID: id, ClientRequestID: r.Header.Get("X-Request-ID"), Protocol: protocolOf(r.URL.Path), Path: r.URL.Path,
-			APIKey: maskKey(key), ClientIP: clientIP(r), UserAgent: r.UserAgent(), PromptTier: cfg.SystemPrompt,
+			APIKey: maskKey(key), ClientIP: cmp.Or(device.IP, clientIP(r)), UserAgent: r.UserAgent(), PromptTier: cfg.SystemPrompt,
 		})
 		trace.Watch(s.events.begin)
 		api.DecodeBody(w, r)
@@ -255,7 +257,7 @@ func (s *server) recordPublic(next http.Handler) http.Handler {
 		s.events.track(id, active)
 		capture := s.ledger.BodyCapture()
 		writer := &recordWriter{ResponseWriter: w, keep: capture}
-		ctx = requestdb.WithTrace(context.WithValue(ctx, activeKey{}, active), trace)
+		ctx = intercept.WithDevice(requestdb.WithTrace(context.WithValue(ctx, activeKey{}, active), trace), device)
 		next.ServeHTTP(writer, r.WithContext(ctx))
 		active.relays.Wait()
 		status := cmp.Or(writer.status, http.StatusOK)

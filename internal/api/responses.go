@@ -707,6 +707,7 @@ func (s *server) prepareResponses(r *http.Request, request *responsesRequest, id
 		return responsesPreparation{}, err
 	}
 	generateRequest.Session = clientSession(r, append(append([]string{r.Header.Get("session_id"), r.Header.Get("conversation_id")}, headerSessions(r)...), request.PromptCacheKey, request.User)...)
+	generateRequest.ClientDevice = request.User
 	prepared := responsesPreparation{
 		generate: generateRequest, contents: cloneResponseContents(generateRequest.Contents),
 		inlineInstructions: append([]string(nil), inlineInstructions...), input: responsesInputItems(request.Input, id),

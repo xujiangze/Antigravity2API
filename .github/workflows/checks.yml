@@ -3,7 +3,7 @@ name: Checks
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, xjz-dev]
   workflow_call:
 
 permissions:
@@ -100,7 +100,7 @@ jobs:
           go vet ./...
           go build -mod=readonly ./cmd/antigravity2api
       - uses: actions/cache/save@v5
-        if: github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/xjz-dev'
         with:
           path: |
             ~/go/pkg/mod

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Mag1cFall/Antigravity2API/internal/antigravity"
+	"github.com/Mag1cFall/Antigravity2API/internal/intercept"
 	"github.com/Mag1cFall/Antigravity2API/internal/prompt"
 	"github.com/Mag1cFall/Antigravity2API/internal/requestdb"
 )
@@ -25,6 +26,9 @@ var liveURLs = map[bool]string{
 // 401 时丢弃 token 在同一账户重试一次，其余失败按 fail 换号最多 accountLimit 个，不做限速等待与连接错误再试
 // 协议与双流流程见 docs/protocol.md“语音转写双向流”与“语音模式双向流”
 func (s *Service) OpenLive(ctx context.Context, request antigravity.LiveRequest) (*antigravity.LiveSession, error) {
+	if err := s.intercept.CheckDevice(intercept.DeviceFrom(ctx)); err != nil {
+		return nil, err
+	}
 	model, err := s.model(antigravity.GenerateRequest{Model: request.Model, AccountID: request.AccountID, Accounts: request.Accounts})
 	if err != nil {
 		return nil, err

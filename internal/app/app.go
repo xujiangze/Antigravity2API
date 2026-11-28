@@ -22,6 +22,7 @@ import (
 	"github.com/Mag1cFall/Antigravity2API/internal/api"
 	"github.com/Mag1cFall/Antigravity2API/internal/auth"
 	"github.com/Mag1cFall/Antigravity2API/internal/config"
+	"github.com/Mag1cFall/Antigravity2API/internal/intercept"
 	"github.com/Mag1cFall/Antigravity2API/internal/logging"
 	"github.com/Mag1cFall/Antigravity2API/internal/requestdb"
 	"github.com/Mag1cFall/Antigravity2API/internal/service"
@@ -35,6 +36,8 @@ type Deps struct {
 	Store   *auth.Store
 	// Ledger 是请求账本，服务在取得额度时写入额度快照
 	Ledger *requestdb.Store
+	// Intercept 是前置风控引擎，管理双轨拒答缓存与客户端设备封禁
+	Intercept *intercept.Engine
 	// Logger 是服务日志，Serve 运行期间在其上叠加管理事件流与日志入库
 	Logger *logging.Logger
 	// Overrides 是本次启动的命令行覆盖

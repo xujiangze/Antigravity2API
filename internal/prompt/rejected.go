@@ -46,6 +46,12 @@ func RejectedDigest() string {
 	return rejected.Load().Digest
 }
 
+// Sanitize 按当前生效的拒绝句规则删去客户端系统提示与 user 轮中的上游拒绝句
+func Sanitize(system string, contents []antigravity.Content) (string, []antigravity.Content) {
+	current := rejected.Load()
+	return dropRejected(system, current.system), dropUserRejected(contents, current.user)
+}
+
 // ParseRejected 依次解析并合并多份拒绝句规则文本，列表语法见 docs/protocol.md「系统提示与 user 轮」
 // 版本只取第一份文本中的首个 `! Version:` 头
 func ParseRejected(texts ...string) (*Rejected, error) {

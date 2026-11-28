@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/Mag1cFall/Antigravity2API/internal/antigravity"
+	"github.com/Mag1cFall/Antigravity2API/internal/intercept"
 )
 
 // anthropicRequest 为 Messages 请求中服务使用的字段
@@ -298,6 +299,9 @@ func (s *server) anthropicGenerateRequest(r *http.Request, request anthropicRequ
 		return antigravity.GenerateRequest{}, err
 	}
 	generateRequest.Session = clientSession(r, append([]string{request.session()}, headerSessions(r)...)...)
+	if request.Metadata != nil {
+		generateRequest.ClientDevice = intercept.ParseAnthropicDeviceID(request.Metadata.UserID)
+	}
 	if err := s.restoreMediaLinks(generateRequest.Contents); err != nil {
 		return antigravity.GenerateRequest{}, err
 	}
