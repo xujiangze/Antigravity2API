@@ -1199,7 +1199,7 @@ func (e *Engine) BanDevice(deviceID, reason, label string) (DeviceBan, error) {
 	return *ban, nil
 }
 
-// UnbanDevice 解除客户端设备封禁并清空该设备的历史违规记次
+// UnbanDevice 解除客户端设备封禁并清空该客户端设备的历史违规记次
 func (e *Engine) UnbanDevice(deviceID string) bool {
 	deviceID = strings.TrimSpace(deviceID)
 	if e == nil || deviceID == "" {
@@ -1210,6 +1210,46 @@ func (e *Engine) UnbanDevice(deviceID string) bool {
 	_, wasBanned := e.bans[deviceID]
 	_, hadStrikes := e.strikes[deviceID]
 	delete(e.bans, deviceID)
+	e.clearDeviceStrikesLocked(deviceID)
+	_, _ = e.db.Exec(`DELETE FROM device_bans WHERE device_id = ?`, deviceID)
+	_, _ = e.db.Exec(`DELETE FROM device_strikes WHERE device_id = ?`, deviceID)
+	return wasBanned || hadStrikes
+}
+
+// ClearDeviceBans 解除全部已封禁客户端设备（含自动与手动）并同步清零这些客户端设备自身的历史违规记次，不影响拒答缓存与未封禁客户端设备的记次
+func (e *Engine) ClearDeviceBans() (int, error) {
+	if e == nil {
+		return 0, nil
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if len(e.bans) == 0 {
+		return 0, nil
+	}
+	tx, err := e.db.Begin()
+	if err != nil {
+		return 0, fmt.Errorf("清空客户端设备封禁失败: %w", err)
+	}
+	if _, err := tx.Exec(`DELETE FROM device_strikes WHERE device_id IN (SELECT device_id FROM device_bans)`); err != nil {
+		_ = tx.Rollback()
+		return 0, fmt.Errorf("清空客户端设备封禁失败: %w", err)
+	}
+	if _, err := tx.Exec(`DELETE FROM device_bans`); err != nil {
+		_ = tx.Rollback()
+		return 0, fmt.Errorf("清空客户端设备封禁失败: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, fmt.Errorf("清空客户端设备封禁失败: %w", err)
+	}
+	cleared := len(e.bans)
+	for id := range e.bans {
+		e.clearDeviceStrikesLocked(id)
+	}
+	e.bans = make(map[string]*DeviceBan)
+	return cleared, nil
+}
+
+func (e *Engine) clearDeviceStrikesLocked(deviceID string) {
 	delete(e.strikes, deviceID)
 	prefix := deviceID + "\x00"
 	for key := range e.dedup {
@@ -1217,9 +1257,6 @@ func (e *Engine) UnbanDevice(deviceID string) bool {
 			delete(e.dedup, key)
 		}
 	}
-	_, _ = e.db.Exec(`DELETE FROM device_bans WHERE device_id = ?`, deviceID)
-	_, _ = e.db.Exec(`DELETE FROM device_strikes WHERE device_id = ?`, deviceID)
-	return wasBanned || hadStrikes
 }
 
 func (e *Engine) applyEnforcementLocked(now time.Time, device ClientDevice, action, dedupKey, reason, preview string) {

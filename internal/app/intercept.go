@@ -206,6 +206,17 @@ func (s *server) banInterceptDevice(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, ban)
 }
 
+// clearInterceptDeviceBans 解除全部已封禁客户端设备并清零其历史违规记次（不影响拒答缓存与未封禁客户端设备）
+func (s *server) clearInterceptDeviceBans(w http.ResponseWriter, r *http.Request) {
+	cleared, err := s.deps.Intercept.ClearDeviceBans()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "clear_device_bans_failed", err.Error())
+		return
+	}
+	slog.InfoContext(r.Context(), fmt.Sprintf("已清空客户端设备封禁 | 数量=%d", cleared), "source", "service")
+	writeJSON(w, http.StatusOK, map[string]any{"cleared": cleared})
+}
+
 // unbanInterceptDevice 解除指定客户端设备封禁并清除其违规记次
 func (s *server) unbanInterceptDevice(w http.ResponseWriter, r *http.Request) {
 	deviceID := strings.TrimSpace(r.PathValue("id"))

@@ -187,3 +187,13 @@ export function useUnbanDevice() {
     },
   })
 }
+
+export function useClearDeviceBans() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: () => api<{ cleared: number }>('/api/intercept/devices', { method: 'DELETE' }),
+    onSuccess: async () => {
+      await client.invalidateQueries({ queryKey: interceptKey })
+    },
+  })
+}

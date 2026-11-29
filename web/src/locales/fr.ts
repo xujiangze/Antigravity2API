@@ -1436,6 +1436,12 @@ export const messages: Catalog = {
     bannedToast: 'Appareil client {id} banni',
     unban: 'Débannir',
     unbannedToast: 'Appareil client {id} débanni',
+    clearDeviceBans: 'Tout débannir',
+    clearDeviceBansTitle: 'Débannir tous les appareils clients ?',
+    clearDeviceBansDescription:
+      'Débannit les {count} appareils clients bannis (automatiques et manuels) et réinitialise leur historique d’infractions. Le cache de refus et les infractions des appareils clients non bannis sont conservés.',
+    clearDeviceBansConfirm: 'Tout débannir',
+    clearDeviceBansDone: 'Les {count} appareils clients ont été débannis',
     clearStrikes: 'Réinitialiser',
     clearedStrikesToast: 'Infractions effacées pour {id}',
     colDevice: 'Appareil client',
@@ -1468,17 +1474,14 @@ export const messages: Catalog = {
       'MinHash 128 emplacements sur tous les modèles pour les invites longues (≥ 512 caractères) ; correspondance exacte pour les invites courtes.',
     similarityLabel: 'Seuil de similarité',
     similarityHint: 'Plus le seuil est bas, plus il est strict. 90% recommandé.',
-    deviceBanEnabledLabel: 'Bannissement automatique des récidivistes',
-    deviceBanEnabledHint:
-      'Les nouvelles tentatives rapides d’une invite identique sont dédupliquées.',
     strikeLimitLabel: 'Limite d’infractions avant bannissement',
     strikeLimitHint:
-      'Bannit définitivement l’appareil dès que ce seuil est atteint dans la fenêtre.',
+      'Bannit définitivement l’appareil client dès que ce seuil est atteint dans la fenêtre ; les nouvelles tentatives rapides d’une invite identique sont dédupliquées.',
     strikeWindowLabel: 'Fenêtre de comptage',
     strikeWindowHint: 'Durée glissante, au moins 1m (ex. 24h).',
-    exemptLoopbackLabel: 'Exempter la boucle locale du bannissement',
+    exemptLoopbackLabel: 'Exempter la boucle locale du bannissement d’appareil client',
     exemptLoopbackHint:
-      'Exclut 127.0.0.1 / ::1 sans en-tête proxy du bannissement automatique ; les règles et le cache restent actifs.',
+      'Exclut 127.0.0.1 / ::1 sans en-tête proxy des bannissements automatiques et immédiats ; la détection de distillation, les regex strictes et le cache de refus restent actifs.',
     customRulesLabel: 'Règles strictes personnalisées',
     customRulesHint:
       'Même syntaxe que `REJECTED_RULES` : sections `[system]` / `[user]`, commentaires `!`, `/regex/` Go ou une phrase par ligne.',
@@ -1502,6 +1505,11 @@ export const messages: Catalog = {
     globalDisabledToast: 'Interception préalable désactivée',
     globalDisabledNotice:
       'L’interrupteur global d’interception est désactivé. Toutes les requêtes contournent les quatre filtres.',
+    deviceBanSwitchLabel: 'Activer le ban appareil',
+    deviceBanEnabledToast: 'Bannissement d’appareil activé',
+    deviceBanDisabledToast: 'Bannissement d’appareil désactivé',
+    deviceBanDisabledNotice:
+      'Le bannissement d’appareil client est actuellement désactivé : les bannissements existants et manuels sont en pause ; la détection de distillation, les regex strictes et le cache de refus continuent de bloquer les invites sans compter d’infractions ni bannir d’appareils clients.',
     rangeLabel: 'Période',
     rangeToday: 'Aujourd’hui',
     range7d: '7 jours',

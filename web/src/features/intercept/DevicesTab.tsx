@@ -1,4 +1,4 @@
-import { Ban, RotateCcw, ShieldAlert, ShieldCheck } from 'lucide-react'
+import { Ban, RotateCcw, ShieldAlert, ShieldCheck, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 
 import { Badge, Tag } from '@/components/ui/badge'
@@ -10,7 +10,14 @@ import { SearchInput } from '@/components/ui/search-input'
 import { EmptyState, ErrorState, Loading } from '@/components/ui/states'
 import { Table, Td, Th } from '@/components/ui/table'
 import { toast } from '@/components/ui/toast'
-import { useBanDevice, useInterceptDevices, useUnbanDevice } from '@/features/intercept/queries'
+import { ConfirmActionDialog } from '@/features/intercept/ConfirmActionDialog'
+import {
+  useBanDevice,
+  useClearDeviceBans,
+  useInterceptDevices,
+  useInterceptOverview,
+  useUnbanDevice,
+} from '@/features/intercept/queries'
 import { errorMessage } from '@/lib/api'
 import { formatFullDateTime, formatRelative } from '@/lib/format'
 import { fill, useI18n, useMessages } from '@/lib/i18n'
@@ -24,16 +31,22 @@ export function DevicesTab() {
 
   const [search, setSearch] = useState('')
   const [banOpen, setBanOpen] = useState(false)
+  const [clearOpen, setClearOpen] = useState(false)
   const [deviceId, setDeviceId] = useState('')
   const [label, setLabel] = useState('')
   const [reason, setReason] = useState('')
 
+  const overview = useInterceptOverview()
   const devices = useInterceptDevices(search, 100, 0)
   const ban = useBanDevice()
   const unban = useUnbanDevice()
+  const clearBans = useClearDeviceBans()
 
   const bans = devices.data?.bans ?? []
   const active = devices.data?.active ?? []
+  const bannedTotal =
+    overview.data?.banned_device_count ??
+    (search.trim() ? bans.length : (devices.data?.total ?? bans.length))
 
   const submitManualBan = () => {
     const trimmed = deviceId.trim()
@@ -68,16 +81,30 @@ export function DevicesTab() {
             clearLabel={app.clearSearch}
             className="max-w-xs w-full"
           />
-          <Button
-            size="sm"
-            variant="primary"
-            onClick={() => {
-              setBanOpen(true)
-            }}
-          >
-            <Ban size={16} aria-hidden />
-            {m.banDevice}
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={bannedTotal === 0 || clearBans.isPending}
+              className="text-error-text"
+              onClick={() => {
+                setClearOpen(true)
+              }}
+            >
+              <Trash2 size={15} aria-hidden />
+              {m.clearDeviceBans}
+            </Button>
+            <Button
+              size="sm"
+              variant="primary"
+              onClick={() => {
+                setBanOpen(true)
+              }}
+            >
+              <Ban size={16} aria-hidden />
+              {m.banDevice}
+            </Button>
+          </div>
         </CardToolbar>
 
         {devices.isError ? (
@@ -370,6 +397,34 @@ export function DevicesTab() {
           </div>
         </DialogContent>
       </Dialog>
+
+      <ConfirmActionDialog
+        open={clearOpen}
+        onOpenChange={setClearOpen}
+        title={m.clearDeviceBansTitle}
+        description={fill(m.clearDeviceBansDescription, { count: bannedTotal })}
+        closeLabel={app.closeDialog}
+        cancelLabel={m.cancel}
+        confirmLabel={m.clearDeviceBansConfirm}
+        loading={clearBans.isPending}
+        onConfirm={() => {
+          clearBans.mutate(undefined, {
+            onSuccess: (res) => {
+              setClearOpen(false)
+              toast({
+                title: fill(m.clearDeviceBansDone, { count: res.cleared }),
+                tone: 'success',
+              })
+            },
+            onError: (err) => {
+              toast({
+                title: fill(m.actionFailed, { message: errorMessage(err) }),
+                tone: 'error',
+              })
+            },
+          })
+        }}
+      />
     </div>
   )
 }

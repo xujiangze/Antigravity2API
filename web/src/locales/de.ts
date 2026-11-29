@@ -1431,6 +1431,12 @@ export const messages: Catalog = {
     bannedToast: 'Client-Gerät {id} gesperrt',
     unban: 'Entsperren',
     unbannedToast: 'Client-Gerät {id} entsperrt',
+    clearDeviceBans: 'Alle entsperren',
+    clearDeviceBansTitle: 'Alle gesperrten Client-Geräte entsperren?',
+    clearDeviceBansDescription:
+      'Entsperrt alle {count} gesperrten Client-Geräte (automatisch und manuell) und setzt deren Verstoßhistorie zurück. Ablehnungs-Cache und Verstöße nicht gesperrter Client-Geräte bleiben unberührt.',
+    clearDeviceBansConfirm: 'Alle entsperren',
+    clearDeviceBansDone: 'Alle {count} Client-Geräte entsperrt',
     clearStrikes: 'Zurücksetzen',
     clearedStrikesToast: 'Verstöße für {id} zurückgesetzt',
     colDevice: 'Client-Gerät',
@@ -1463,16 +1469,14 @@ export const messages: Catalog = {
       '128-Slot-MinHash blockiert abgewandelte lange Prompts (≥ 512 Zeichen) modellübergreifend; kurze Prompts nutzen exakte Hashes.',
     similarityLabel: 'Ähnlichkeitsschwelle',
     similarityHint: 'Niedrigere Werte sind strenger. 90% empfohlen.',
-    deviceBanEnabledLabel: 'Wiederholungstäter automatisch sperren',
-    deviceBanEnabledHint: 'Schnelle Wiederholungen desselben Prompts werden dedupliziert.',
     strikeLimitLabel: 'Verstoßlimit vor Sperre',
     strikeLimitHint:
-      'Sperrt das Gerät dauerhaft, sobald diese Anzahl im gleitenden Fenster erreicht wird.',
+      'Sperrt das Client-Gerät dauerhaft, sobald diese Anzahl im gleitenden Fenster erreicht wird; schnelle Wiederholungen desselben Prompts werden dedupliziert.',
     strikeWindowLabel: 'Zählzeitfenster',
     strikeWindowHint: 'Dauer des gleitenden Fensters, mindestens 1m (z. B. 24h).',
-    exemptLoopbackLabel: 'Lokales Loopback von automatischer Sperre ausnehmen',
+    exemptLoopbackLabel: 'Lokales Loopback von Gerätesperren ausnehmen',
     exemptLoopbackHint:
-      'Nimmt direkte 127.0.0.1 / ::1 Verbindungen ohne Proxy-Header von der Gerätesperre aus; Regeln und Cache bleiben aktiv.',
+      'Nimmt direkte 127.0.0.1 / ::1 Verbindungen ohne Proxy-Header von automatischen und sofortigen Gerätesperren aus; Destillationserkennung, harte Regex und Ablehnungs-Cache bleiben aktiv.',
     customRulesLabel: 'Eigene Sicherheitsregeln',
     customRulesHint:
       'Gleiche Syntax wie `REJECTED_RULES`: Abschnitte `[system]` / `[user]`, `!`-Kommentare, `/Regex/` oder eine Phrase pro Zeile.',
@@ -1496,6 +1500,11 @@ export const messages: Catalog = {
     globalDisabledToast: 'Vorab-Abfangen deaktiviert',
     globalDisabledNotice:
       'Der globale Schalter für das Vorab-Abfangen ist deaktiviert. Alle Anfragen umgehen alle vier Stufen.',
+    deviceBanSwitchLabel: 'Gerätesperre aktivieren',
+    deviceBanEnabledToast: 'Gerätesperre aktiviert',
+    deviceBanDisabledToast: 'Gerätesperre deaktiviert',
+    deviceBanDisabledNotice:
+      'Die Gerätesperre ist derzeit deaktiviert: Bestehende und manuelle Sperren pausieren; Destillationserkennung, harte Regex und Ablehnungs-Cache blockieren weiterhin passende Prompts ohne Verstöße zu zählen oder Client-Geräte zu sperren.',
     rangeLabel: 'Zeitraum',
     rangeToday: 'Heute',
     range7d: '7 Tage',

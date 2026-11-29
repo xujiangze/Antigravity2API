@@ -1403,6 +1403,12 @@ export const messages: Catalog = {
     bannedToast: 'Banned client device {id}',
     unban: 'Unban',
     unbannedToast: 'Unbanned client device {id}',
+    clearDeviceBans: 'Unban all',
+    clearDeviceBansTitle: 'Unban all client devices?',
+    clearDeviceBansDescription:
+      'This unbans all {count} banned client devices (automatic and manual) and resets their strike history. Refusal cache and strikes on unbanned client devices are not affected.',
+    clearDeviceBansConfirm: 'Unban all',
+    clearDeviceBansDone: 'Unbanned all {count} client devices',
     clearStrikes: 'Reset strikes',
     clearedStrikesToast: 'Cleared strikes for {id}',
     colDevice: 'Client device',
@@ -1435,17 +1441,14 @@ export const messages: Catalog = {
       'Uses 128-slot MinHash Jaccard estimation to block edited long prompts (≥ 512 chars) across all models; shorter prompts still match by exact hash.',
     similarityLabel: 'Similarity threshold',
     similarityHint: 'Lower thresholds are stricter. 90% is recommended.',
-    deviceBanEnabledLabel: 'Auto-ban repeat offenders',
-    deviceBanEnabledHint:
-      'Rapid client retries of the exact same prompt are deduplicated so they do not stack strikes.',
     strikeLimitLabel: 'Strike limit before ban',
     strikeLimitHint:
-      'Permanently ban a client device once it reaches this many strikes within the sliding window.',
+      'Permanently ban a client device once it reaches this many strikes within the sliding window; rapid retries of the exact same prompt are deduplicated.',
     strikeWindowLabel: 'Strike counting window',
     strikeWindowHint: 'Sliding window duration, at least 1m (for example 24h).',
-    exemptLoopbackLabel: 'Exempt direct loopback from auto-ban',
+    exemptLoopbackLabel: 'Exempt direct loopback from device bans',
     exemptLoopbackHint:
-      'Skips automatic device bans for direct 127.0.0.1 / ::1 requests without proxy headers. Hard rules and refusal cache still block.',
+      'Skips automatic and immediate device bans for direct 127.0.0.1 / ::1 requests without proxy headers. Distill detection, hard regex, and refusal cache still block.',
     customRulesLabel: 'Custom hard rules',
     customRulesHint:
       'Same syntax as `REJECTED_RULES`: `[system]` / `[user]` sections (both if omitted), `!` comments, `/regex/` Go regexes, or one phrase per line.',
@@ -1469,6 +1472,11 @@ export const messages: Catalog = {
     globalDisabledToast: 'Pre-hop interception disabled',
     globalDisabledNotice:
       'Global pre-hop interception is currently disabled. All requests bypass all four gates.',
+    deviceBanSwitchLabel: 'Enable device ban',
+    deviceBanEnabledToast: 'Client device ban enabled',
+    deviceBanDisabledToast: 'Client device ban disabled',
+    deviceBanDisabledNotice:
+      'Client device ban is currently disabled: existing and manual bans are paused; distill detection, hard regex, and refusal cache still block matching prompts without recording strikes or banning client devices.',
     rangeLabel: 'Time range',
     rangeToday: 'Today',
     range7d: '7 days',

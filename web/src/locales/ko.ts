@@ -1397,6 +1397,12 @@ export const messages: Catalog = {
     bannedToast: '기기 {id}을(를) 차단했습니다',
     unban: '차단 해제',
     unbannedToast: '기기 {id}의 차단을 해제했습니다',
+    clearDeviceBans: '전체 해제',
+    clearDeviceBansTitle: '차단된 모든 클라이언트 기기를 해제할까요?',
+    clearDeviceBansDescription:
+      '차단된 {count}개의 클라이언트 기기(자동 및 수동 포함)를 모두 해제하고 해당 클라이언트 기기의 위반 기록을 초기화합니다. 거부 캐시와 미차단 클라이언트 기기의 기록은 유지됩니다.',
+    clearDeviceBansConfirm: '전체 해제',
+    clearDeviceBansDone: '클라이언트 기기 {count}개의 차단을 모두 해제했습니다',
     clearStrikes: '횟수 초기화',
     clearedStrikesToast: '{id}의 위반 횟수를 초기화했습니다',
     colDevice: '클라이언트 기기',
@@ -1429,15 +1435,14 @@ export const messages: Catalog = {
       '128 슬롯 MinHash를 사용해 512자 이상의 유사 프롬프트를 모든 모델에 걸쳐 차단합니다.',
     similarityLabel: '유사도 임계값',
     similarityHint: '낮을수록 엄격합니다. 90%를 권장합니다.',
-    deviceBanEnabledLabel: '반복 위반 기기 자동 차단',
-    deviceBanEnabledHint: '동일 프롬프트의 단시간 자동 재시도는 중복 제거됩니다.',
     strikeLimitLabel: '차단 기준 위반 횟수',
-    strikeLimitHint: '아래 기간 내에 이 횟수에 도달하면 해당 기기를 영구 차단합니다.',
+    strikeLimitHint:
+      '아래 기간 내에 이 횟수에 도달하면 해당 클라이언트 기기를 영구 차단합니다. 동일 프롬프트의 단시간 자동 재시도는 중복 제거됩니다.',
     strikeWindowLabel: '위반 집계 기간',
     strikeWindowHint: '슬라이딩 윈도우 길이(최소 1m, 예: 24h).',
-    exemptLoopbackLabel: '로컬 루프백 직연결 자동 차단 면제',
+    exemptLoopbackLabel: '로컬 루프백 직연결 클라이언트 기기 차단 면제',
     exemptLoopbackHint:
-      '프록시 헤더가 없는 127.0.0.1 / ::1 직연결의 자동 기기 차단을 면제합니다. 규칙 및 캐시 차단은 유지됩니다.',
+      '프록시 헤더가 없는 127.0.0.1 / ::1 직연결의 자동·즉시 기기 차단을 면제합니다. 증류 감지·하드 정규식·거부 캐시는 유지됩니다.',
     customRulesLabel: '사용자 지정 엄격 규칙',
     customRulesHint:
       '`REJECTED_RULES`와 동일한 문법: `[system]` / `[user]` 섹션, `!` 주석, `/정규식/`, 또는 줄당 구문.',
@@ -1461,6 +1466,11 @@ export const messages: Catalog = {
     globalDisabledToast: '사전 차단 엔진이 비활성화되었습니다',
     globalDisabledNotice:
       '전역 사전 차단 스위치가 꺼져 있습니다. 모든 요청이 4개 관문을 건너뛰고 전송됩니다.',
+    deviceBanSwitchLabel: '기기 차단 활성화',
+    deviceBanEnabledToast: '클라이언트 기기 차단이 활성화되었습니다',
+    deviceBanDisabledToast: '클라이언트 기기 차단이 비활성화되었습니다',
+    deviceBanDisabledNotice:
+      '클라이언트 기기 차단이 현재 꺼져 있습니다. 기존 및 수동 차단은 일시 중지되며, 증류 감지·하드 정규식·거부 캐시는 해당 프롬프트만 차단하고 위반 누적이나 클라이언트 기기 차단을 수행하지 않습니다.',
     rangeLabel: '집계 기간',
     rangeToday: '오늘',
     range7d: '최근 7일',

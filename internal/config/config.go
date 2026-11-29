@@ -128,13 +128,13 @@ type Config struct {
 	InterceptSimilarityEnabled bool
 	// InterceptSimilarity 是近似拦截阈值百分比，取 80、85、90 或 95
 	InterceptSimilarity int
-	// InterceptDeviceBanEnabled 控制客户端设备多次违规自动封禁开关
+	// InterceptDeviceBanEnabled 控制第 1 关客户端设备封禁总开关（关闭后跳过已封禁与手动封禁拦截，且不再记录违规记次或新增封禁）
 	InterceptDeviceBanEnabled bool
 	// InterceptStrikeLimit 是统计窗口内触发封禁客户端设备的违规记次上限
 	InterceptStrikeLimit int
 	// InterceptStrikeWindow 是统计客户端设备违规记次的滑动时间窗口
 	InterceptStrikeWindow time.Duration
-	// InterceptExemptLoopback 为真时本机无转发头的回环直连免封设备（硬规则与拒答缓存照常拦截）
+	// InterceptExemptLoopback 为真时本机无转发头的回环直连免封设备（蒸馏检测、硬正则与拒答缓存照常拦截）
 	InterceptExemptLoopback bool
 	// ModelMapping 是客户端模型名到目录模型 ID 的映射，按书写顺序匹配
 	ModelMapping []ModelAlias

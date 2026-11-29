@@ -95,6 +95,7 @@ func (s *server) admin() http.Handler {
 	mux.HandleFunc("DELETE /api/intercept/refusals/{fingerprint}", s.deleteInterceptRefusal)
 	mux.HandleFunc("GET /api/intercept/devices", s.listInterceptDevices)
 	mux.HandleFunc("POST /api/intercept/devices", s.banInterceptDevice)
+	mux.HandleFunc("DELETE /api/intercept/devices", s.clearInterceptDeviceBans)
 	mux.HandleFunc("DELETE /api/intercept/devices/{id...}", s.unbanInterceptDevice)
 	mux.HandleFunc("GET /api/first-event-latency", s.listFirstEventLatencies)
 	mux.HandleFunc("GET /api/settings", s.getSettings)

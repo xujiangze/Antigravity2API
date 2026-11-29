@@ -215,7 +215,28 @@ func TestInterceptAdminEndpoints(t *testing.T) {
 	rec = httptest.NewRecorder()
 	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodDelete, "/api/intercept/devices/dev:manual-bad-bot", nil))
 	if rec.Code != http.StatusOK {
+		t.Fatalf("DELETE /api/intercept/devices/{id} status=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	// 批量清空全部已封禁客户端设备（DELETE /api/intercept/devices 与单条解封路由共存）
+	for _, id := range []string{"bulk-bot-1", "bulk-bot-2"} {
+		b := bytes.NewBufferString(`{"device_id":"` + id + `","reason":"bulk clear test"}`)
+		rec = httptest.NewRecorder()
+		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/intercept/devices", b))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("POST /api/intercept/devices (%s) status=%d body=%s", id, rec.Code, rec.Body.String())
+		}
+	}
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodDelete, "/api/intercept/devices", nil))
+	if rec.Code != http.StatusOK {
 		t.Fatalf("DELETE /api/intercept/devices status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var clearDevResp struct {
+		Cleared int `json:"cleared"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &clearDevResp); err != nil || clearDevResp.Cleared != 2 {
+		t.Fatalf("unexpected clear devices response: %+v err=%v", clearDevResp, err)
 	}
 
 	rec = httptest.NewRecorder()
@@ -240,6 +261,14 @@ func TestBlockedErrorTraceAndEnglishTranslation(t *testing.T) {
 		{Kind: intercept.KindRefusalExact, Gate: intercept.GateRefusal, Track: intercept.TrackSystem},
 		{Kind: intercept.KindRefusalSimilar, Gate: intercept.GateRefusal, Track: intercept.TrackUser, Similarity: 93},
 		{Kind: intercept.KindRefusalSimilar, Gate: intercept.GateRefusal, Track: intercept.TrackSystem, Similarity: 91},
+	}
+	for _, msg := range []string{"已清空客户端设备封禁 | 数量=3", "清空客户端设备封禁失败: disk full"} {
+		for _, locale := range []string{"en", "de", "fr", "ja", "ko", "zh-TW"} {
+			got := i18n.Translate(locale, msg)
+			if got == msg {
+				t.Fatalf("expected %s translation for %q, got unchanged", locale, msg)
+			}
+		}
 	}
 	for _, sample := range samples {
 		translated := i18n.Translate("en", sample.Error())

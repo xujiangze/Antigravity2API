@@ -4,12 +4,12 @@ import { useState } from 'react'
 import { Badge, type BadgeTone, Tag } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardToolbar } from '@/components/ui/card'
-import { Dialog, DialogContent } from '@/components/ui/dialog'
 import { SearchInput } from '@/components/ui/search-input'
 import { Segmented } from '@/components/ui/segmented'
 import { EmptyState, ErrorState, Loading } from '@/components/ui/states'
 import { Table, Td, Th } from '@/components/ui/table'
 import { toast } from '@/components/ui/toast'
+import { ConfirmActionDialog } from '@/features/intercept/ConfirmActionDialog'
 import {
   useClearRefusals,
   useDeleteRefusal,
@@ -187,50 +187,33 @@ export function RefusalsTab() {
         </Table>
       )}
 
-      <Dialog open={confirmClear} onOpenChange={setConfirmClear}>
-        <DialogContent
-          title={m.clearTitle}
-          description={fill(m.clearDescription, { count: total })}
-          closeLabel={app.closeDialog}
-          footer={
-            <div className="flex justify-end gap-2">
-              <Button
-                variant="secondary"
-                onClick={() => {
-                  setConfirmClear(false)
-                }}
-              >
-                {m.cancel}
-              </Button>
-              <Button
-                variant="primary"
-                loading={clear.isPending}
-                onClick={() => {
-                  clear.mutate(undefined, {
-                    onSuccess: (res) => {
-                      setConfirmClear(false)
-                      toast({
-                        title: fill(m.clearDone, { count: res.cleared }),
-                        tone: 'success',
-                      })
-                    },
-                    onError: (err) => {
-                      toast({
-                        title: fill(m.actionFailed, { message: errorMessage(err) }),
-                        tone: 'error',
-                      })
-                    },
-                  })
-                }}
-              >
-                {m.clearConfirm}
-              </Button>
-            </div>
-          }
-        >
-          <span />
-        </DialogContent>
-      </Dialog>
+      <ConfirmActionDialog
+        open={confirmClear}
+        onOpenChange={setConfirmClear}
+        title={m.clearTitle}
+        description={fill(m.clearDescription, { count: total })}
+        closeLabel={app.closeDialog}
+        cancelLabel={m.cancel}
+        confirmLabel={m.clearConfirm}
+        loading={clear.isPending}
+        onConfirm={() => {
+          clear.mutate(undefined, {
+            onSuccess: (res) => {
+              setConfirmClear(false)
+              toast({
+                title: fill(m.clearDone, { count: res.cleared }),
+                tone: 'success',
+              })
+            },
+            onError: (err) => {
+              toast({
+                title: fill(m.actionFailed, { message: errorMessage(err) }),
+                tone: 'error',
+              })
+            },
+          })
+        }}
+      />
     </Card>
   )
 }

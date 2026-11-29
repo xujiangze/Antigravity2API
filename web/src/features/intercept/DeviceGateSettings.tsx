@@ -16,7 +16,6 @@ import { errorMessage } from '@/lib/api'
 import { fill, useMessages } from '@/lib/i18n'
 
 interface DevicePolicyDraft {
-  INTERCEPT_DEVICE_BAN_ENABLED: boolean
   INTERCEPT_STRIKE_LIMIT: number
   INTERCEPT_STRIKE_WINDOW: string
   INTERCEPT_EXEMPT_LOOPBACK: boolean
@@ -25,7 +24,6 @@ interface DevicePolicyDraft {
 function readDraft(values: Record<string, string>): DevicePolicyDraft {
   const win = values.INTERCEPT_STRIKE_WINDOW
   return {
-    INTERCEPT_DEVICE_BAN_ENABLED: values.INTERCEPT_DEVICE_BAN_ENABLED !== 'false',
     INTERCEPT_STRIKE_LIMIT: Number(values.INTERCEPT_STRIKE_LIMIT) || 3,
     INTERCEPT_STRIKE_WINDOW: win && win.length > 0 ? win : '24h',
     INTERCEPT_EXEMPT_LOOPBACK: values.INTERCEPT_EXEMPT_LOOPBACK !== 'false',
@@ -44,8 +42,7 @@ export function DeviceGateSettings({ onDirtyChange }: { onDirtyChange: (dirty: b
   const dirty =
     draft !== null &&
     saved !== null &&
-    (draft.INTERCEPT_DEVICE_BAN_ENABLED !== saved.INTERCEPT_DEVICE_BAN_ENABLED ||
-      draft.INTERCEPT_STRIKE_LIMIT !== saved.INTERCEPT_STRIKE_LIMIT ||
+    (draft.INTERCEPT_STRIKE_LIMIT !== saved.INTERCEPT_STRIKE_LIMIT ||
       draft.INTERCEPT_STRIKE_WINDOW.trim() !== saved.INTERCEPT_STRIKE_WINDOW.trim() ||
       draft.INTERCEPT_EXEMPT_LOOPBACK !== saved.INTERCEPT_EXEMPT_LOOPBACK)
 
@@ -76,6 +73,7 @@ export function DeviceGateSettings({ onDirtyChange }: { onDirtyChange: (dirty: b
     )
   }
 
+  const deviceBanEnabled = settings.data.values.INTERCEPT_DEVICE_BAN_ENABLED !== 'false'
   const envSet = new Set(settings.data.environment)
   const locked = (key: string) => envSet.has(key)
   const envTag = (key: string) => (locked(key) ? <Tag warning>{m.envLocked}</Tag> : undefined)
@@ -87,7 +85,6 @@ export function DeviceGateSettings({ onDirtyChange }: { onDirtyChange: (dirty: b
     const trimmedWindow = draft.INTERCEPT_STRIKE_WINDOW.trim()
     save.mutate(
       {
-        INTERCEPT_DEVICE_BAN_ENABLED: String(draft.INTERCEPT_DEVICE_BAN_ENABLED),
         INTERCEPT_STRIKE_LIMIT: String(
           Number.isFinite(draft.INTERCEPT_STRIKE_LIMIT) && draft.INTERCEPT_STRIKE_LIMIT > 0
             ? draft.INTERCEPT_STRIKE_LIMIT
@@ -126,7 +123,13 @@ export function DeviceGateSettings({ onDirtyChange }: { onDirtyChange: (dirty: b
                 >
                   {m.discardChanges}
                 </Button>
-                <Button variant="primary" size="sm" loading={save.isPending} onClick={handleSave}>
+                <Button
+                  variant="primary"
+                  size="sm"
+                  disabled={!deviceBanEnabled}
+                  loading={save.isPending}
+                  onClick={handleSave}
+                >
                   <Save size={15} aria-hidden />
                   {m.savePolicy}
                 </Button>
@@ -135,22 +138,6 @@ export function DeviceGateSettings({ onDirtyChange }: { onDirtyChange: (dirty: b
           }
         />
         <CardBody className="flex flex-col">
-          <FormRow
-            id="intercept-device-ban-enabled"
-            label={m.deviceBanEnabledLabel}
-            hint={m.deviceBanEnabledHint}
-            tag={envTag('INTERCEPT_DEVICE_BAN_ENABLED')}
-          >
-            <Switch
-              id="intercept-device-ban-enabled"
-              checked={draft.INTERCEPT_DEVICE_BAN_ENABLED}
-              disabled={locked('INTERCEPT_DEVICE_BAN_ENABLED')}
-              onCheckedChange={(checked) => {
-                patch({ INTERCEPT_DEVICE_BAN_ENABLED: checked })
-              }}
-            />
-          </FormRow>
-
           <FormRow
             id="intercept-strike-limit"
             label={m.strikeLimitLabel}
@@ -162,7 +149,7 @@ export function DeviceGateSettings({ onDirtyChange }: { onDirtyChange: (dirty: b
               value={draft.INTERCEPT_STRIKE_LIMIT}
               min={1}
               max={100}
-              disabled={!draft.INTERCEPT_DEVICE_BAN_ENABLED || locked('INTERCEPT_STRIKE_LIMIT')}
+              disabled={!deviceBanEnabled || locked('INTERCEPT_STRIKE_LIMIT')}
               decreaseLabel={m.decrease}
               increaseLabel={m.increase}
               minReason={m.minReason}
@@ -182,7 +169,7 @@ export function DeviceGateSettings({ onDirtyChange }: { onDirtyChange: (dirty: b
             <DurationInput
               id="intercept-strike-window"
               value={draft.INTERCEPT_STRIKE_WINDOW}
-              disabled={!draft.INTERCEPT_DEVICE_BAN_ENABLED || locked('INTERCEPT_STRIKE_WINDOW')}
+              disabled={!deviceBanEnabled || locked('INTERCEPT_STRIKE_WINDOW')}
               units={{ s: m.unitSec, m: m.unitMin, h: m.unitHour }}
               unitLabel={m.unitLabel}
               onChange={(value) => {
@@ -200,7 +187,7 @@ export function DeviceGateSettings({ onDirtyChange }: { onDirtyChange: (dirty: b
             <Switch
               id="intercept-exempt-loopback"
               checked={draft.INTERCEPT_EXEMPT_LOOPBACK}
-              disabled={!draft.INTERCEPT_DEVICE_BAN_ENABLED || locked('INTERCEPT_EXEMPT_LOOPBACK')}
+              disabled={!deviceBanEnabled || locked('INTERCEPT_EXEMPT_LOOPBACK')}
               onCheckedChange={(checked) => {
                 patch({ INTERCEPT_EXEMPT_LOOPBACK: checked })
               }}

@@ -26,6 +26,7 @@ import { RefusalGateSettings } from '@/features/intercept/RefusalGateSettings'
 import { TestInterceptDialog } from '@/features/intercept/TestInterceptDialog'
 import {
   formatShare,
+  type InterceptOverview,
   type InterceptPassRow,
   type InterceptRange,
   type StageId,
@@ -87,6 +88,46 @@ function PassReasonsList({ rows, total }: { rows: InterceptPassRow[]; total: num
   )
 }
 
+function SettingTogglePill({
+  id,
+  label,
+  checked,
+  locked,
+  envLockedLabel,
+  pending,
+  className,
+  onCheckedChange,
+}: {
+  id: string
+  label: string
+  checked: boolean
+  locked: boolean
+  envLockedLabel: string
+  pending: boolean
+  className?: string
+  onCheckedChange: (checked: boolean) => void
+}) {
+  return (
+    <label
+      htmlFor={id}
+      className={
+        className
+          ? `flex cursor-pointer items-center gap-2 rounded-md border border-border bg-surface px-3 py-1 text-sm ${className}`
+          : 'flex cursor-pointer items-center gap-2 rounded-md border border-border bg-surface px-3 py-1 text-sm'
+      }
+    >
+      <span className="text-foreground">{label}</span>
+      <Switch
+        id={id}
+        checked={checked}
+        disabled={locked || pending}
+        onCheckedChange={onCheckedChange}
+      />
+      {locked && <Tag warning>{envLockedLabel}</Tag>}
+    </label>
+  )
+}
+
 export function InterceptPage() {
   const m = useMessages('intercept')
   const client = useQueryClient()
@@ -117,16 +158,32 @@ export function InterceptPage() {
   }
 
   const globalLocked = settings.data?.environment.includes('INTERCEPT_ENABLED') ?? false
-  const globalEnabled =
-    overview.data?.enabled ?? settings.data?.values.INTERCEPT_ENABLED !== 'false'
+  const globalEnabled = settings.data
+    ? settings.data.values.INTERCEPT_ENABLED !== 'false'
+    : (overview.data?.enabled ?? true)
 
-  const handleToggleGlobal = (checked: boolean) => {
+  const deviceBanLocked =
+    settings.data?.environment.includes('INTERCEPT_DEVICE_BAN_ENABLED') ?? false
+  const deviceBanEnabled = settings.data
+    ? settings.data.values.INTERCEPT_DEVICE_BAN_ENABLED !== 'false'
+    : (overview.data?.device_ban_enabled ?? true)
+
+  const toggleBoolSetting = (
+    key: 'INTERCEPT_ENABLED' | 'INTERCEPT_DEVICE_BAN_ENABLED',
+    overviewField: 'enabled' | 'device_ban_enabled',
+    checked: boolean,
+    enabledToast: string,
+    disabledToast: string,
+  ) => {
     saveSettings.mutate(
-      { INTERCEPT_ENABLED: String(checked) },
+      { [key]: String(checked) },
       {
         onSuccess: () => {
+          client.setQueryData<InterceptOverview>([...interceptKey, 'overview'], (prev) =>
+            prev ? { ...prev, [overviewField]: checked } : prev,
+          )
           toast({
-            title: checked ? m.globalEnabledToast : m.globalDisabledToast,
+            title: checked ? enabledToast : disabledToast,
             tone: 'success',
           })
           void client.invalidateQueries({ queryKey: interceptKey })
@@ -140,10 +197,10 @@ export function InterceptPage() {
 
   const ov = overview.data
   const states: Record<StageId, GateState> = {
-    device: !ov ? 'loading' : ov.enabled && ov.device_ban_enabled ? 'on' : 'off',
-    distill: !ov ? 'loading' : ov.enabled && ov.distill_enabled ? 'on' : 'off',
-    'hard-regex': !ov ? 'loading' : ov.enabled && ov.hard_regex_enabled ? 'on' : 'off',
-    refusal: !ov ? 'loading' : ov.enabled && ov.refusal_enabled ? 'on' : 'off',
+    device: !ov && !settings.data ? 'loading' : globalEnabled && deviceBanEnabled ? 'on' : 'off',
+    distill: !ov ? 'loading' : globalEnabled && ov.distill_enabled ? 'on' : 'off',
+    'hard-regex': !ov ? 'loading' : globalEnabled && ov.hard_regex_enabled ? 'on' : 'off',
+    refusal: !ov ? 'loading' : globalEnabled && ov.refusal_enabled ? 'on' : 'off',
   }
 
   const stageMeta: Record<StageId, { name: string; does: string }> = {
@@ -165,19 +222,23 @@ export function InterceptPage() {
         description={m.description}
         actions={
           <div className="flex flex-wrap items-center gap-3">
-            <label
-              htmlFor="intercept-global-toggle"
-              className="flex cursor-pointer items-center gap-2 rounded-md border border-border bg-surface px-3 py-1 text-sm"
-            >
-              <span className="text-foreground">{m.globalSwitchLabel}</span>
-              <Switch
-                id="intercept-global-toggle"
-                checked={globalEnabled}
-                disabled={globalLocked || saveSettings.isPending}
-                onCheckedChange={handleToggleGlobal}
-              />
-              {globalLocked && <Tag warning>{m.envLocked}</Tag>}
-            </label>
+            <SettingTogglePill
+              id="intercept-global-toggle"
+              label={m.globalSwitchLabel}
+              checked={globalEnabled}
+              locked={globalLocked}
+              envLockedLabel={m.envLocked}
+              pending={saveSettings.isPending}
+              onCheckedChange={(checked) => {
+                toggleBoolSetting(
+                  'INTERCEPT_ENABLED',
+                  'enabled',
+                  checked,
+                  m.globalEnabledToast,
+                  m.globalDisabledToast,
+                )
+              }}
+            />
 
             <Segmented<InterceptRange>
               label={m.rangeLabel}
@@ -225,13 +286,37 @@ export function InterceptPage() {
         className="flex flex-col gap-6"
       >
         {stage && (
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
             <h2 className="text-lg font-semibold text-foreground">{stageMeta[stage].name}</h2>
             <Badge tone={states[stage] === 'on' ? 'success' : 'neutral'}>
               {states[stage] === 'on' ? m.statusEnabled : m.statusDisabled}
             </Badge>
+            {stage === 'device' && (
+              <SettingTogglePill
+                id="intercept-device-ban-toggle"
+                label={m.deviceBanSwitchLabel}
+                checked={deviceBanEnabled}
+                locked={deviceBanLocked}
+                envLockedLabel={m.envLocked}
+                pending={saveSettings.isPending}
+                className="ml-auto"
+                onCheckedChange={(checked) => {
+                  toggleBoolSetting(
+                    'INTERCEPT_DEVICE_BAN_ENABLED',
+                    'device_ban_enabled',
+                    checked,
+                    m.deviceBanEnabledToast,
+                    m.deviceBanDisabledToast,
+                  )
+                }}
+              />
+            )}
             <p className="basis-full text-sm text-foreground-muted">{stageMeta[stage].does}</p>
           </div>
+        )}
+
+        {stage === 'device' && globalEnabled && !deviceBanEnabled && (
+          <Callout tone="warning">{m.deviceBanDisabledNotice}</Callout>
         )}
 
         {view === 'pass' ? (

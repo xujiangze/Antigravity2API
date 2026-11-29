@@ -1421,6 +1421,12 @@ export const messages: Catalog = {
     bannedToast: 'デバイス {id} をブロックしました',
     unban: '解除',
     unbannedToast: 'デバイス {id} のブロックを解除しました',
+    clearDeviceBans: 'すべて解除',
+    clearDeviceBansTitle: 'ブロック済みクライアントデバイスをすべて解除しますか？',
+    clearDeviceBansDescription:
+      'ブロック済みの {count} 件のクライアントデバイス（自動・手動を含む）をすべて解除し、それらの違反履歴をリセットします。拒否キャッシュや未ブロックのクライアントデバイスの記録には影響しません。',
+    clearDeviceBansConfirm: 'すべて解除',
+    clearDeviceBansDone: '{count} 件のクライアントデバイスのブロックを解除しました',
     clearStrikes: '回数リセット',
     clearedStrikesToast: '{id} の違反回数をリセットしました',
     colDevice: 'クライアントデバイス',
@@ -1452,16 +1458,14 @@ export const messages: Catalog = {
       '128 スロット MinHash により 512 文字以上の類似プロンプトを全モデル共通で遮断します。',
     similarityLabel: '類似度の閾値',
     similarityHint: '低いほど厳格になります。90% を推奨します。',
-    deviceBanEnabledLabel: '違反繰り返しデバイスの自動ブロック',
-    deviceBanEnabledHint:
-      '同一プロンプトの短時間リトライは重複排除され、過度にカウントされません。',
     strikeLimitLabel: 'ブロックまでの違反回数',
-    strikeLimitHint: '下の期間内にこの回数に達したデバイスを永久ブロックします。',
+    strikeLimitHint:
+      '下の期間内にこの回数に達したクライアントデバイスを永久ブロックします。同一プロンプトの短時間リトライは重複排除されます。',
     strikeWindowLabel: '違反集計期間',
     strikeWindowHint: 'スライディングウィンドウの長さ（最小 1m、例: 24h）。',
-    exemptLoopbackLabel: 'ローカル直結を自動ブロック対象外にする',
+    exemptLoopbackLabel: 'ローカル直結をクライアントデバイス禁止対象外にする',
     exemptLoopbackHint:
-      'プロキシヘッダーのない 127.0.0.1 / ::1 からの直結を自動ブロックから除外します。ルールとキャッシュ遮断は有効です。',
+      'プロキシヘッダーのない 127.0.0.1 / ::1 からの直結を自動・即時ブロックから除外します。蒸留検出・厳格正規表現・拒否キャッシュは有効です。',
     customRulesLabel: 'カスタム厳格ルール',
     customRulesHint:
       '`REJECTED_RULES` と同じ書式：`[system]` / `[user]` セクション、`!` コメント、`/正規表現/`、または 1 行 1 フレーズ。',
@@ -1485,6 +1489,11 @@ export const messages: Catalog = {
     globalDisabledToast: '事前リスク制御を無効にしました',
     globalDisabledNotice:
       '事前リスク制御の全体スイッチがオフです。すべてのリクエストは 4 つのゲートをスキップします。',
+    deviceBanSwitchLabel: 'デバイス禁止を有効化',
+    deviceBanEnabledToast: 'クライアントデバイス禁止を有効にしました',
+    deviceBanDisabledToast: 'クライアントデバイス禁止を無効にしました',
+    deviceBanDisabledNotice:
+      'クライアントデバイス禁止は現在オフです。既存および手動のブロックは一時停止され、蒸留検出・厳格正規表現・拒否キャッシュは該当プロンプトのみ遮断し、違反記録やクライアントデバイス禁止は行いません。',
     rangeLabel: '集計期間',
     rangeToday: '今日',
     range7d: '過去 7 日',
