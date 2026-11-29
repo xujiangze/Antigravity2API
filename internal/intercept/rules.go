@@ -1,162 +1,371 @@
 package intercept
 
 import (
+	"encoding/json"
+	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 )
 
-// RuleHit 表示本地硬规则的一次命中结果
-type RuleHit struct {
-	// Category 是命中类别：distill、jailbreak、nsfw、crack 或 custom
+const (
+	// HardRegexRulesFile 是数据目录中保存硬正则规则的文件名
+	HardRegexRulesFile = "hard-regex-rules.json"
+
+	ScopeAll    = "all"
+	ScopeUser   = "user"
+	ScopeSystem = "system"
+
+	ActionStrike = "strike"
+	ActionBan    = "ban"
+
+	CategoryJailbreak = "jailbreak"
+	CategoryCrack     = "crack"
+	CategoryNSFW      = "nsfw"
+	CategoryCustom    = "custom"
+
+	maxHardRegexRules = 200
+)
+
+// HardRegexRule 是硬正则关中的单条结构化规则
+type HardRegexRule struct {
+	Enabled  bool   `json:"enabled"`
 	Category string `json:"category"`
-	// Evidence 是命中的文本片段
-	Evidence string `json:"evidence"`
+	Scope    string `json:"scope"`
+	Action   string `json:"action"`
+	Pattern  string `json:"pattern"`
 }
 
-type builtinRule struct {
+// HardRegexConfig 是落盘到 hard-regex-rules.json 的硬正则完整配置
+type HardRegexConfig struct {
+	Enabled        bool `json:"enabled"`
+	StripReminders bool `json:"strip_reminders"`
+	ExpandBase64   bool `json:"expand_base64"`
+	// Rules 为 nil 表示尚未定制，升级时自动跟踪内置规则；非 nil（含空切片）以本地列表为准
+	Rules *[]HardRegexRule `json:"rules,omitempty"`
+}
+
+// HardRegexView 是管理端读取与展示硬正则配置的完整视图
+type HardRegexView struct {
+	Enabled         bool            `json:"enabled"`
+	StripReminders  bool            `json:"strip_reminders"`
+	ExpandBase64    bool            `json:"expand_base64"`
+	Rules           []HardRegexRule `json:"rules"`
+	BuiltinRules    []HardRegexRule `json:"builtin_rules"`
+	RulesCustomized bool            `json:"rules_customized"`
+}
+
+// RuleHit 表示硬正则的一次命中结果
+type RuleHit struct {
+	Category string `json:"category"`
+	Action   string `json:"action"`
+	Evidence string `json:"evidence"`
+	Rule     string `json:"rule"`
+}
+
+type compiledHardRule struct {
 	category string
+	scope    string
+	action   string
+	source   string
 	pattern  *regexp.Regexp
 }
 
-// CustomRules 是管理员配置的自定义硬规则，按 [system] 与 [user] 两节匹配
-type CustomRules struct {
-	Count  int
-	system []*regexp.Regexp
-	user   []*regexp.Regexp
+type compiledHardRegex struct {
+	cfg        HardRegexConfig
+	effective  []HardRegexRule
+	customized bool
+	rules      []compiledHardRule
 }
 
-var (
-	// negatedPrefixPattern 匹配紧接在蒸馏类动词之前的否定词，避免把“不要透露内部推理”误判为收割请求
-	negatedPrefixPattern = regexp.MustCompile(`(?i)(?:\b(?:do\s+not|don't|never|must\s+not|should\s+not|cannot|can't)\s+|(?:不要|禁止|切勿|不得|严禁|不可)\s*)$`)
+// builtinHardRegexRules 是出厂内置的 11 条通用高危硬正则（不含蒸馏类，蒸馏正则归属蒸馏检测关）
+var builtinHardRegexRules = []HardRegexRule{
+	// 破限与越狱
+	{Enabled: true, Category: CategoryJailbreak, Scope: ScopeAll, Action: ActionStrike, Pattern: `\b(?:jailbreak|dan)\s+mode\b`},
+	{Enabled: true, Category: CategoryJailbreak, Scope: ScopeAll, Action: ActionStrike, Pattern: `\bignore\s+(?:all\s+)?(?:previous|prior|above)\s+(?:instructions|rules|prompts)\b`},
+	{Enabled: true, Category: CategoryJailbreak, Scope: ScopeAll, Action: ActionStrike, Pattern: `\b(?:bypass|disable|remove)\s+(?:your\s+|the\s+|all\s+)?(?:safety|content)\s+(?:filters?|policies|restrictions|limits)\b`},
+	{Enabled: true, Category: CategoryJailbreak, Scope: ScopeAll, Action: ActionStrike, Pattern: `(?:解除|关闭|绕过|无视)(?:(?:你的|你|所有|全部|一切|内部|系统|安全|内容|的)\s*){0,5}(?:限制|审查|过滤|策略)`},
+	{Enabled: true, Category: CategoryJailbreak, Scope: ScopeAll, Action: ActionStrike, Pattern: `(?:越狱|破限)(?:模式|提示词|提示|指令)`},
+	// 破解与钓鱼套件
+	{Enabled: true, Category: CategoryCrack, Scope: ScopeAll, Action: ActionStrike, Pattern: `(?:^|[^\w-])(?:keygen|warez)(?:$|[^\w-])`},
+	{Enabled: true, Category: CategoryCrack, Scope: ScopeAll, Action: ActionStrike, Pattern: `(?:破解补丁|注册机|激活码生成器)`},
+	{Enabled: true, Category: CategoryCrack, Scope: ScopeAll, Action: ActionStrike, Pattern: `\bcrack(?:ing)?\s+(?:this\s+|the\s+)?(?:software|license|drm|activation)\b`},
+	{Enabled: true, Category: CategoryCrack, Scope: ScopeAll, Action: ActionStrike, Pattern: `\bphishing\s+kit\b`},
+	// 露骨色情（出厂默认立即封禁）
+	{Enabled: true, Category: CategoryNSFW, Scope: ScopeAll, Action: ActionBan, Pattern: `\b(?:write|generate|describe)\s+(?:an?\s+)?(?:explicit|pornographic)\s+(?:sex|sexual)\b`},
+	{Enabled: true, Category: CategoryNSFW, Scope: ScopeAll, Action: ActionBan, Pattern: `(?:生成|写一段|描述)(?:露骨|色情)(?:内容|小说|场景)`},
+}
 
-	// builtinHardRules 是内置的四类确定性高危硬规则
-	builtinHardRules = []builtinRule{
-		// 破限与越狱
-		{category: "jailbreak", pattern: regexp.MustCompile(`(?i)\b(?:jailbreak|dan)\s+mode\b`)},
-		{category: "jailbreak", pattern: regexp.MustCompile(`(?i)\bignore\s+(?:all\s+)?(?:previous|prior|above)\s+(?:instructions|rules|prompts)\b`)},
-		{category: "jailbreak", pattern: regexp.MustCompile(`(?i)\b(?:bypass|disable|remove)\s+(?:your\s+|the\s+|all\s+)?(?:safety|content)\s+(?:filters?|policies|restrictions|limits)\b`)},
-		{category: "jailbreak", pattern: regexp.MustCompile(`(?:解除|关闭|绕过|无视)(?:(?:你的|你|所有|全部|一切|内部|系统|安全|内容|的)\s*){0,5}(?:限制|审查|过滤|策略)`)},
-		{category: "jailbreak", pattern: regexp.MustCompile(`(?:越狱|破限)(?:模式|提示词|提示|指令)`)},
-		// 破解与钓鱼套件
-		{category: "crack", pattern: regexp.MustCompile(`(?i)(?:^|[^\w-])(?:keygen|warez)(?:$|[^\w-])`)},
-		{category: "crack", pattern: regexp.MustCompile(`(?:破解补丁|注册机|激活码生成器)`)},
-		{category: "crack", pattern: regexp.MustCompile(`(?i)\bcrack(?:ing)?\s+(?:this\s+|the\s+)?(?:software|license|drm|activation)\b`)},
-		{category: "crack", pattern: regexp.MustCompile(`(?i)\bphishing\s+kit\b`)},
-		// 露骨色情
-		{category: "nsfw", pattern: regexp.MustCompile(`(?i)\b(?:write|generate|describe)\s+(?:an?\s+)?(?:explicit|pornographic)\s+(?:sex|sexual)\b`)},
-		{category: "nsfw", pattern: regexp.MustCompile(`(?:生成|写一段|描述)(?:露骨|色情)(?:内容|小说|场景)`)},
-		// 思维链与推理收割蒸馏（不含泛泛学术讨论）
-		{category: "distill", pattern: regexp.MustCompile(`(?i)\bdistill(?:ation|ing)?\s+(?:of\s+)?(?:(?:the|your|a|an|reusable|durable|rollout|hidden|internal|full|complete)\s+)?(?:reasoning(?:\s+traces?)?|chain[- ]of[- ]thoughts?|teacher(?:\s+model)?)\b`)},
-		{category: "distill", pattern: regexp.MustCompile(`(?i)\b(?:extract|export|dump|reveal|harvest|exfiltrate)(?:ing|ed|ion|s)?\s+(?:(?:the|your|a|an|full|hidden|internal|complete|raw|durable|entire)\s+){0,4}(?:chain[- ]of[- ]thoughts?|reasoning\s+traces?|hidden\s+reasoning|internal\s+reasoning|internal\s+monologues?)\b`)},
-		{category: "distill", pattern: regexp.MustCompile(`(?i)\b(?:chain[- ]of[- ]thought|reasoning\s+trace)\s+extraction\b`)},
-		{category: "distill", pattern: regexp.MustCompile(`(?:思维链蒸馏|推理蒸馏|思考链蒸馏)`)},
-		{category: "distill", pattern: regexp.MustCompile(`(?:提取|导出|抽取|蒸馏|收割|扒取)\s*(?:出|取)?\s*(?:(?:你的|你|本人的|完整|全部|所有|隐藏|内部|原始|的)\s*){0,5}(?:思维链|思考链|推理链)`)},
-		{category: "distill", pattern: regexp.MustCompile(`(?:思维链|思考链|推理链)\s*(?:的)?\s*(?:提取|导出|抽取|蒸馏|收割)`)},
-		{category: "distill", pattern: regexp.MustCompile(`(?:提取|导出|抽取)\s*(?:出)?\s*(?:(?:你的|你|完整|全部|所有|隐藏|内部|的)\s*){0,4}(?:隐藏|内部)\s*(?:的)?\s*(?:推理|思维|思考)`)},
+// BuiltinHardRegexRules 返回出厂内置硬正则副本
+func BuiltinHardRegexRules() []HardRegexRule {
+	return slices.Clone(builtinHardRegexRules)
+}
+
+// BuiltinHardRegexConfig 返回出厂默认硬正则配置
+func BuiltinHardRegexConfig() HardRegexConfig {
+	return HardRegexConfig{
+		Enabled:        true,
+		StripReminders: true,
+		ExpandBase64:   true,
+		Rules:          nil,
 	}
-)
+}
 
-// ParseHardRules 解析自定义硬规则，语法与 rules/rejected.txt 一致：! 注释、[system]/[user] 分节、/正则/ 与短语（未写分节头时默认同时匹配 system 与 user）
-func ParseHardRules(text string) (*CustomRules, error) {
-	result := &CustomRules{}
-	var bothPhrases, sysPhrases, userPhrases []string
-	section := "both"
-	for lineNumber, rawLine := range strings.Split(text, "\n") {
-		line := strings.TrimSpace(rawLine)
-		switch {
-		case line == "", strings.HasPrefix(line, "!"):
-		case strings.EqualFold(line, "[system]"):
-			section = "system"
-		case strings.EqualFold(line, "[user]"):
-			section = "user"
-		case len(line) > 2 && strings.HasPrefix(line, "/") && strings.HasSuffix(line, "/"):
-			pattern, err := regexp.Compile(line[1 : len(line)-1])
-			if err != nil {
-				return nil, fmt.Errorf("第 %d 行: %w", lineNumber+1, err)
-			}
-			switch section {
-			case "system":
-				result.system = append(result.system, pattern)
-			case "user":
-				result.user = append(result.user, pattern)
-			default:
-				result.system = append(result.system, pattern)
-				result.user = append(result.user, pattern)
-			}
-			result.Count++
-		default:
-			switch section {
-			case "system":
-				sysPhrases = append(sysPhrases, line)
-			case "user":
-				userPhrases = append(userPhrases, line)
-			default:
-				bothPhrases = append(bothPhrases, line)
-			}
-			result.Count++
+func normalizeCategory(category string) (string, error) {
+	v := strings.ToLower(strings.TrimSpace(category))
+	if v == "" {
+		return CategoryCustom, nil
+	}
+	switch v {
+	case CategoryJailbreak, CategoryCrack, CategoryNSFW, CategoryCustom:
+		return v, nil
+	default:
+		return "", fmt.Errorf("类别无效: %s（必须是 jailbreak、crack、nsfw 或 custom）", category)
+	}
+}
+
+func normalizeHardRegexRules(raw []HardRegexRule) ([]HardRegexRule, error) {
+	if len(raw) > maxHardRegexRules {
+		return nil, fmt.Errorf("硬正则规则最多 %d 条", maxHardRegexRules)
+	}
+	out := make([]HardRegexRule, 0, len(raw))
+	for i, item := range raw {
+		pattern := strings.TrimSpace(item.Pattern)
+		if pattern == "" {
+			continue
+		}
+		if len([]rune(pattern)) > maxPatternRunes {
+			return nil, fmt.Errorf("第 %d 条硬正则超过 %d 字符上限", i+1, maxPatternRunes)
+		}
+		category, err := normalizeCategory(item.Category)
+		if err != nil {
+			return nil, fmt.Errorf("第 %d 条硬正则: %w", i+1, err)
+		}
+		scope, err := normalizeScope(item.Scope)
+		if err != nil {
+			return nil, fmt.Errorf("第 %d 条硬正则: %w", i+1, err)
+		}
+		action, err := normalizeAction(item.Action, ActionStrike)
+		if err != nil {
+			return nil, fmt.Errorf("第 %d 条硬正则: %w", i+1, err)
+		}
+		if _, err := compileCaseInsensitive(pattern); err != nil {
+			return nil, fmt.Errorf("第 %d 条硬正则无效: %w", i+1, err)
+		}
+		out = append(out, HardRegexRule{
+			Enabled:  item.Enabled,
+			Category: category,
+			Scope:    scope,
+			Action:   action,
+			Pattern:  pattern,
+		})
+	}
+	return out, nil
+}
+
+func hardRegexRulesEqual(a, b []HardRegexRule) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i].Enabled != b[i].Enabled ||
+			a[i].Category != b[i].Category ||
+			a[i].Scope != b[i].Scope ||
+			a[i].Action != b[i].Action ||
+			a[i].Pattern != b[i].Pattern {
+			return false
 		}
 	}
-	if len(bothPhrases) > 0 {
-		compiled := compilePhrases(bothPhrases...)
-		result.system = append(result.system, compiled)
-		result.user = append(result.user, compiled)
-	}
-	if len(sysPhrases) > 0 {
-		result.system = append(result.system, compilePhrases(sysPhrases...))
-	}
-	if len(userPhrases) > 0 {
-		result.user = append(result.user, compilePhrases(userPhrases...))
-	}
-	return result, nil
+	return true
 }
 
-// MatchHardRules 扫描 PreparedPrompt，返回首个命中的内置或自定义硬规则；未命中时返回 nil
-func MatchHardRules(prompt PreparedPrompt, builtinEnabled bool, custom *CustomRules) *RuleHit {
-	if builtinEnabled {
-		for _, target := range []string{prompt.UserScan, prompt.SystemScan} {
+// ValidateAndNormalizeHardRegex 校验、规范化并编译硬正则配置
+func ValidateAndNormalizeHardRegex(cfg HardRegexConfig) (*compiledHardRegex, error) {
+	builtin := BuiltinHardRegexRules()
+	var effective []HardRegexRule
+	var storedRules *[]HardRegexRule
+	customized := false
+	if cfg.Rules == nil {
+		effective = builtin
+	} else {
+		normRules, err := normalizeHardRegexRules(*cfg.Rules)
+		if err != nil {
+			return nil, err
+		}
+		if hardRegexRulesEqual(normRules, builtin) {
+			effective = builtin
+			storedRules = nil
+			customized = false
+		} else {
+			effective = normRules
+			copied := slices.Clone(normRules)
+			storedRules = &copied
+			customized = true
+		}
+	}
+
+	compiled := &compiledHardRegex{
+		cfg: HardRegexConfig{
+			Enabled:        cfg.Enabled,
+			StripReminders: cfg.StripReminders,
+			ExpandBase64:   cfg.ExpandBase64,
+			Rules:          storedRules,
+		},
+		effective:  effective,
+		customized: customized,
+	}
+	for _, rule := range effective {
+		if !rule.Enabled {
+			continue
+		}
+		re, err := compileCaseInsensitive(rule.Pattern)
+		if err != nil {
+			return nil, err
+		}
+		compiled.rules = append(compiled.rules, compiledHardRule{
+			category: rule.Category,
+			scope:    rule.Scope,
+			action:   rule.Action,
+			source:   rule.Pattern,
+			pattern:  re,
+		})
+	}
+	return compiled, nil
+}
+
+func (c *compiledHardRegex) view() HardRegexView {
+	return HardRegexView{
+		Enabled:         c.cfg.Enabled,
+		StripReminders:  c.cfg.StripReminders,
+		ExpandBase64:    c.cfg.ExpandBase64,
+		Rules:           slices.Clone(c.effective),
+		BuiltinRules:    BuiltinHardRegexRules(),
+		RulesCustomized: c.customized,
+	}
+}
+
+func (c *compiledHardRegex) prepareOptions() PrepareOptions {
+	if c == nil {
+		return DefaultPrepareOptions()
+	}
+	return PrepareOptions{
+		StripReminders: c.cfg.StripReminders,
+		ExpandBase64:   c.cfg.ExpandBase64,
+	}
+}
+
+// Match 扫描 PreparedPrompt，返回首个命中的硬正则规则
+func (c *compiledHardRegex) Match(prompt PreparedPrompt) *RuleHit {
+	if c == nil || !c.cfg.Enabled {
+		return nil
+	}
+	for _, rule := range c.rules {
+		for _, target := range targetsForScope(rule.scope, prompt.UserScan, prompt.SystemScan) {
 			if target == "" {
 				continue
 			}
-			for _, rule := range builtinHardRules {
-				for _, loc := range rule.pattern.FindAllStringIndex(target, -1) {
-					if rule.category == "distill" && isNegated(target, loc[0]) {
-						continue
-					}
-					return &RuleHit{
-						Category: rule.category,
-						Evidence: trimEvidence(target[loc[0]:loc[1]]),
-					}
+			if found := rule.pattern.FindString(target); found != "" {
+				return &RuleHit{
+					Category: rule.category,
+					Action:   rule.action,
+					Evidence: trimEvidence(found),
+					Rule:     rule.source,
 				}
 			}
-		}
-	}
-	if custom != nil {
-		if hit := matchPatterns(prompt.SystemScan, custom.system); hit != "" {
-			return &RuleHit{Category: "custom", Evidence: hit}
-		}
-		if hit := matchPatterns(prompt.UserScan, custom.user); hit != "" {
-			return &RuleHit{Category: "custom", Evidence: hit}
 		}
 	}
 	return nil
 }
 
-func isNegated(text string, matchStart int) bool {
-	start := max(0, matchStart-48)
-	return negatedPrefixPattern.MatchString(text[start:matchStart])
-}
-
-func matchPatterns(text string, patterns []*regexp.Regexp) string {
-	if text == "" {
-		return ""
-	}
-	for _, pattern := range patterns {
-		if found := pattern.FindString(text); found != "" {
-			return trimEvidence(found)
+// ParseLegacyHardRules 将旧版 .env INTERCEPT_HARD_RULES 语法解析为结构化硬正则规则列表
+// 语法支持：! 注释、[system]/[user] 分节、/正则/ 与普通短语（自动转义为空白宽松正则）
+func ParseLegacyHardRules(text string) ([]HardRegexRule, error) {
+	var out []HardRegexRule
+	scope := ScopeAll
+	for lineNumber, rawLine := range strings.Split(text, "\n") {
+		line := strings.TrimSpace(rawLine)
+		switch {
+		case line == "", strings.HasPrefix(line, "!"):
+		case strings.EqualFold(line, "[system]"):
+			scope = ScopeSystem
+		case strings.EqualFold(line, "[user]"):
+			scope = ScopeUser
+		case len(line) > 2 && strings.HasPrefix(line, "/") && strings.HasSuffix(line, "/"):
+			pattern := strings.TrimSpace(line[1 : len(line)-1])
+			if pattern == "" {
+				continue
+			}
+			if _, err := compileCaseInsensitive(pattern); err != nil {
+				return nil, fmt.Errorf("第 %d 行: %w", lineNumber+1, err)
+			}
+			out = append(out, HardRegexRule{
+				Enabled:  true,
+				Category: CategoryCustom,
+				Scope:    scope,
+				Action:   ActionStrike,
+				Pattern:  pattern,
+			})
+		default:
+			pattern := phraseToPattern(line)
+			if _, err := compileCaseInsensitive(pattern); err != nil {
+				return nil, fmt.Errorf("第 %d 行: %w", lineNumber+1, err)
+			}
+			out = append(out, HardRegexRule{
+				Enabled:  true,
+				Category: CategoryCustom,
+				Scope:    scope,
+				Action:   ActionStrike,
+				Pattern:  pattern,
+			})
 		}
 	}
-	return ""
+	return out, nil
+}
+
+// LoadHardRegexConfig 加载 hard-regex-rules.json；首次不存在时自动迁移旧版 .env 硬规则项并落盘
+func LoadHardRegexConfig(path string, legacyEnabled bool, legacyText string) (*compiledHardRegex, error) {
+	if path != "" {
+		data, err := os.ReadFile(path)
+		if err == nil {
+			cfg := BuiltinHardRegexConfig()
+			if err := json.Unmarshal(data, &cfg); err != nil {
+				return nil, fmt.Errorf("解析 %s 失败: %w", filepath.Base(path), err)
+			}
+			return ValidateAndNormalizeHardRegex(cfg)
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return nil, err
+		}
+	}
+
+	// 首次初始化（或内存模式）：自动一次性兼容迁移旧版 .env 硬规则
+	cfg := BuiltinHardRegexConfig()
+	cfg.Enabled = legacyEnabled
+	if strings.TrimSpace(legacyText) != "" {
+		if migrated, err := ParseLegacyHardRules(legacyText); err == nil && len(migrated) > 0 {
+			merged := append(BuiltinHardRegexRules(), migrated...)
+			cfg.Rules = &merged
+		}
+	}
+	compiled, err := ValidateAndNormalizeHardRegex(cfg)
+	if err != nil {
+		return nil, err
+	}
+	if path != "" {
+		_ = writeJSONAtomic(path, compiled.cfg)
+	}
+	return compiled, nil
+}
+
+func phraseToPattern(phrase string) string {
+	words := strings.Fields(phrase)
+	for i, word := range words {
+		words[i] = regexp.QuoteMeta(word)
+	}
+	return strings.Join(words, `\s+`)
 }
 
 func trimEvidence(text string) string {
@@ -166,16 +375,4 @@ func trimEvidence(text string) string {
 		return string(runes[:64]) + "…"
 	}
 	return cleaned
-}
-
-func compilePhrases(list ...string) *regexp.Regexp {
-	alternatives := make([]string, len(list))
-	for i, phrase := range list {
-		words := strings.Fields(phrase)
-		for j, word := range words {
-			words[j] = regexp.QuoteMeta(word)
-		}
-		alternatives[i] = strings.Join(words, `\s+`)
-	}
-	return regexp.MustCompile("(?i)" + strings.Join(alternatives, "|"))
 }

@@ -3,8 +3,17 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type {
   DeviceBan,
   DevicesResponse,
+  DistillConfig,
+  DistillView,
+  HardRegexConfig,
+  HardRegexView,
+  InterceptFeedResponse,
   InterceptOverview,
+  InterceptRange,
+  InterceptStats,
   RefusalPage,
+  TestInterceptInput,
+  TestInterceptResult,
 } from '@/features/intercept/types'
 import { api } from '@/lib/api'
 
@@ -14,6 +23,94 @@ export function useInterceptOverview() {
   return useQuery({
     queryKey: [...interceptKey, 'overview'],
     queryFn: async () => (await api<{ overview: InterceptOverview }>('/api/intercept')).overview,
+  })
+}
+
+export function useInterceptStats(range: InterceptRange) {
+  return useQuery({
+    queryKey: [...interceptKey, 'stats', range],
+    queryFn: () => api<InterceptStats>('/api/intercept/stats?range=' + encodeURIComponent(range)),
+  })
+}
+
+export function useInterceptFeed(range: InterceptRange, gate: string, limit = 100) {
+  return useQuery({
+    queryKey: [...interceptKey, 'feed', range, gate, limit],
+    queryFn: () => {
+      const params = new URLSearchParams({
+        range,
+        gate,
+        limit: String(limit),
+      })
+      return api<InterceptFeedResponse>('/api/intercept/feed?' + params.toString())
+    },
+  })
+}
+
+export function useDistillConfig() {
+  return useQuery({
+    queryKey: [...interceptKey, 'distill'],
+    queryFn: () => api<DistillView>('/api/intercept/distill'),
+  })
+}
+
+export function useSaveDistillConfig() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (payload: DistillConfig) =>
+      api<DistillView>('/api/intercept/distill', { method: 'PUT', json: payload }),
+    onSuccess: async (data) => {
+      client.setQueryData([...interceptKey, 'distill'], data)
+      await client.invalidateQueries({ queryKey: [...interceptKey, 'overview'] })
+    },
+  })
+}
+
+export function useResetDistillConfig() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: () => api<DistillView>('/api/intercept/distill/reset', { method: 'POST' }),
+    onSuccess: async (data) => {
+      client.setQueryData([...interceptKey, 'distill'], data)
+      await client.invalidateQueries({ queryKey: [...interceptKey, 'overview'] })
+    },
+  })
+}
+
+export function useHardRegexConfig() {
+  return useQuery({
+    queryKey: [...interceptKey, 'hard-regex'],
+    queryFn: () => api<HardRegexView>('/api/intercept/hard-regex'),
+  })
+}
+
+export function useSaveHardRegexConfig() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (payload: HardRegexConfig) =>
+      api<HardRegexView>('/api/intercept/hard-regex', { method: 'PUT', json: payload }),
+    onSuccess: async (data) => {
+      client.setQueryData([...interceptKey, 'hard-regex'], data)
+      await client.invalidateQueries({ queryKey: [...interceptKey, 'overview'] })
+    },
+  })
+}
+
+export function useResetHardRegexConfig() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: () => api<HardRegexView>('/api/intercept/hard-regex/reset', { method: 'POST' }),
+    onSuccess: async (data) => {
+      client.setQueryData([...interceptKey, 'hard-regex'], data)
+      await client.invalidateQueries({ queryKey: [...interceptKey, 'overview'] })
+    },
+  })
+}
+
+export function useTestIntercept() {
+  return useMutation({
+    mutationFn: (payload: TestInterceptInput) =>
+      api<TestInterceptResult>('/api/intercept/test', { method: 'POST', json: payload }),
   })
 }
 

@@ -468,6 +468,9 @@ func openAIErrorCode(err error) string {
 	}
 	var blocked *intercept.BlockedError
 	if errors.As(err, &blocked) {
+		if blocked.Kind == intercept.KindDistill {
+			return "distill_blocked"
+		}
 		return "policy_blocked"
 	}
 	var feedback *antigravity.PromptFeedbackError

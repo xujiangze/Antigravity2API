@@ -256,6 +256,20 @@ func (t *Trace) Output() {
 	}
 }
 
+// SetIntercept 记录本次请求的风控判定结果（放行、前置拦截或上游拒答）
+func (t *Trace) SetIntercept(verdict InterceptVerdict) {
+	if t == nil {
+		return
+	}
+	encoded := EncodeInterceptVerdict(verdict)
+	if encoded == "" {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.row.Intercept = encoded
+}
+
 // Fail 记录同一请求最近一次生成未能开始的错误，生成开始时为 nil
 func (t *Trace) Fail(err error) {
 	if t == nil {
@@ -347,6 +361,18 @@ func (t *Trace) Finish(at time.Time, status int, cause error, message string, ca
 	var coded interface{ ErrorCode() string }
 	if row.ErrorCode == "" && errors.As(t.err, &coded) {
 		row.ErrorCode = coded.ErrorCode()
+	}
+	var verdicted interface {
+		InterceptVerdict() (gate, keyword, rule string)
+	}
+	if row.Intercept == "" && errors.As(t.err, &verdicted) {
+		gate, keyword, rule := verdicted.InterceptVerdict()
+		row.Intercept = EncodeInterceptVerdict(InterceptVerdict{
+			Kind:    "block",
+			By:      gate,
+			Keyword: keyword,
+			Rule:    rule,
+		})
 	}
 	entry := Entry{Row: row}
 	if capture || row.State == StateFailed {

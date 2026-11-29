@@ -6,13 +6,138 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
+
+	"github.com/Mag1cFall/Antigravity2API/internal/intercept"
 )
 
-// getInterceptOverview 返回风控拦截概览指标
+// getInterceptOverview 返回风控拦截概览指标与各关卡开关状态
 func (s *server) getInterceptOverview(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"overview": s.deps.Intercept.Overview(),
 	})
+}
+
+// getInterceptStats 返回指定时间窗口（today / 7d / 30d）的漏斗统计与命中归并
+func (s *server) getInterceptStats(w http.ResponseWriter, r *http.Request) {
+	since := interceptSince(r.URL.Query().Get("range"), time.Now())
+	stats, err := s.ledger.InterceptStats(r.Context(), since)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "intercept_stats_failed", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, stats)
+}
+
+// getInterceptFeed 返回指定时间窗口与关卡的拦截流水或上游拒答漏拦列表
+func (s *server) getInterceptFeed(w http.ResponseWriter, r *http.Request) {
+	query := r.URL.Query()
+	since := interceptSince(query.Get("range"), time.Now())
+	limit, _ := parsePageParams(query.Get("limit"), "", 100, 200)
+	rows, more, err := s.ledger.InterceptFeed(r.Context(), since, query.Get("gate"), limit)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "intercept_feed_failed", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"rows":  rows,
+		"more":  more,
+		"since": since.UTC(),
+	})
+}
+
+// getInterceptDistill 返回蒸馏检测关当前配置与出厂内置正则参照
+func (s *server) getInterceptDistill(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, s.deps.Intercept.GetDistill())
+}
+
+// updateInterceptDistill 校验、落盘并热更新蒸馏检测配置
+func (s *server) updateInterceptDistill(w http.ResponseWriter, r *http.Request) {
+	if s.deps.Intercept == nil {
+		writeError(w, http.StatusServiceUnavailable, "intercept_unavailable", "风控引擎未启用")
+		return
+	}
+	var input intercept.DistillConfig
+	if err := decodeJSON(r, &input); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+		return
+	}
+	view, err := s.deps.Intercept.UpdateDistill(input)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_distill_config", err.Error())
+		return
+	}
+	slog.InfoContext(r.Context(), fmt.Sprintf("已更新蒸馏检测配置 | 开启=%t | 规则=%d", view.Enabled, len(view.Rules)), "source", "service")
+	writeJSON(w, http.StatusOK, view)
+}
+
+// resetInterceptDistill 将蒸馏检测全部规则与参数恢复为出厂默认
+func (s *server) resetInterceptDistill(w http.ResponseWriter, r *http.Request) {
+	if s.deps.Intercept == nil {
+		writeError(w, http.StatusServiceUnavailable, "intercept_unavailable", "风控引擎未启用")
+		return
+	}
+	view, err := s.deps.Intercept.ResetDistill()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "reset_distill_failed", err.Error())
+		return
+	}
+	slog.InfoContext(r.Context(), "已恢复蒸馏检测出厂默认配置", "source", "service")
+	writeJSON(w, http.StatusOK, view)
+}
+
+// getInterceptHardRegex 返回硬正则关当前配置与出厂内置规则参照
+func (s *server) getInterceptHardRegex(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, s.deps.Intercept.GetHardRegex())
+}
+
+// updateInterceptHardRegex 校验、落盘并热更新硬正则配置
+func (s *server) updateInterceptHardRegex(w http.ResponseWriter, r *http.Request) {
+	if s.deps.Intercept == nil {
+		writeError(w, http.StatusServiceUnavailable, "intercept_unavailable", "风控引擎未启用")
+		return
+	}
+	var input intercept.HardRegexConfig
+	if err := decodeJSON(r, &input); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+		return
+	}
+	view, err := s.deps.Intercept.UpdateHardRegex(input)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_hard_regex_config", err.Error())
+		return
+	}
+	slog.InfoContext(r.Context(), fmt.Sprintf("已更新硬正则配置 | 开启=%t | 规则=%d", view.Enabled, len(view.Rules)), "source", "service")
+	writeJSON(w, http.StatusOK, view)
+}
+
+// resetInterceptHardRegex 将硬正则列表重置为出厂内置（恢复随版本更新跟踪）
+func (s *server) resetInterceptHardRegex(w http.ResponseWriter, r *http.Request) {
+	if s.deps.Intercept == nil {
+		writeError(w, http.StatusServiceUnavailable, "intercept_unavailable", "风控引擎未启用")
+		return
+	}
+	view, err := s.deps.Intercept.ResetHardRegex()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "reset_hard_regex_failed", err.Error())
+		return
+	}
+	slog.InfoContext(r.Context(), "已恢复硬正则出厂内置规则", "source", "service")
+	writeJSON(w, http.StatusOK, view)
+}
+
+// testIntercept 只读试跑四道风控关卡，返回各关模拟结果，不写入账本也不触发封禁
+func (s *server) testIntercept(w http.ResponseWriter, r *http.Request) {
+	if s.deps.Intercept == nil {
+		writeError(w, http.StatusServiceUnavailable, "intercept_unavailable", "风控引擎未启用")
+		return
+	}
+	var input intercept.TestInput
+	if err := decodeJSON(r, &input); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, s.deps.Intercept.Test(input))
 }
 
 // listInterceptRefusals 分页返回拒答缓存条目，支持按关键字与轨道（user/combined/system）筛选
@@ -90,6 +215,19 @@ func (s *server) unbanInterceptDevice(w http.ResponseWriter, r *http.Request) {
 	}
 	slog.InfoContext(r.Context(), "已解封客户端设备 | 设备="+deviceID, "source", "service")
 	writeJSON(w, http.StatusOK, map[string]any{"unbanned": true})
+}
+
+func interceptSince(rangeParam string, now time.Time) time.Time {
+	local := now.In(time.Local)
+	today := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, time.Local)
+	switch strings.ToLower(strings.TrimSpace(rangeParam)) {
+	case "7d":
+		return today.AddDate(0, 0, -6)
+	case "30d":
+		return today.AddDate(0, 0, -29)
+	default:
+		return today
+	}
 }
 
 func parsePageParams(limitRaw, offsetRaw string, defaultLimit, maxLimit int) (int, int) {

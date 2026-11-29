@@ -55,6 +55,7 @@ export interface RequestRecord {
   cost_usd: number | null
   error: string
   attempts: Attempt[] | null
+  intercept?: string
 }
 
 // RequestPage 对应 GET /api/usage/records 的一页请求记录

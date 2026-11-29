@@ -26,10 +26,18 @@ const (
 	// RetryDedupWindow 是同一设备对完全相同提示词自动重试时不重复累加违规记次的去重窗口
 	RetryDedupWindow = time.Minute
 
+	// 四道风控关卡标识（严格按执行顺序）
+	GateDevice    = "device"
+	GateDistill   = "distill"
+	GateHardRegex = "hard-regex"
+	GateRefusal   = "refusal"
+
 	// KindDeviceBanned 表示客户端设备处于封禁状态
 	KindDeviceBanned = "device_banned"
-	// KindHardRule 表示请求命中本地风控硬规则
-	KindHardRule = "hard_rule"
+	// KindDistill 表示请求命中蒸馏检测
+	KindDistill = "distill_blocked"
+	// KindHardRegex 表示请求命中硬正则
+	KindHardRegex = "hard_regex"
 	// KindRefusalExact 表示请求命中拒答缓存的精确指纹
 	KindRefusalExact = "refusal_exact"
 	// KindRefusalSimilar 表示请求命中拒答缓存的近似签名
@@ -46,42 +54,100 @@ const (
 // SimilarityChoices 是允许配置的近似拦截百分比阈值
 var SimilarityChoices = []int{80, 85, 90, 95}
 
-// Policy 定义前置风控拦截的运行策略
+// Policy 定义存放在 .env 的前置风控标量策略；旧 HardRules* 字段仅在首次缺少 JSON 文件时用于自动迁移
 type Policy struct {
 	Enabled           bool
-	HardRulesEnabled  bool
-	HardRules         string
+	RefusalEnabled    bool
 	SimilarityEnabled bool
 	Similarity        int
 	DeviceBanEnabled  bool
 	StrikeLimit       int
 	StrikeWindow      time.Duration
 	ExemptLoopback    bool
+	HardRulesEnabled  bool
+	HardRules         string
 }
 
 // DefaultPolicy 返回默认开启的前置风控策略
 func DefaultPolicy() Policy {
 	return Policy{
 		Enabled:           true,
-		HardRulesEnabled:  true,
+		RefusalEnabled:    true,
 		SimilarityEnabled: true,
 		Similarity:        90,
 		DeviceBanEnabled:  true,
 		StrikeLimit:       3,
 		StrikeWindow:      24 * time.Hour,
 		ExemptLoopback:    true,
+		HardRulesEnabled:  true,
 	}
 }
 
-// BlockedError 表示请求在选号出站前被本地风控防线拦截，公开协议统一映射为不可自动重试的 HTTP 400
-type BlockedError struct {
-	Kind       string
-	Track      string
-	Reason     string
-	Similarity int
+// CheckInput 是一次前置风控检查所需的完整请求特征
+type CheckInput struct {
+	Device            ClientDevice
+	Model             string
+	SanitizedSystem   string
+	SanitizedContents []antigravity.Content
+	Suffix            string
+	MaxOutputTokens   *int64
+	ThinkingBudget    *int64
+	ReasoningEffort   string
+	HasTools          bool
+	UserTurnCount     int
 }
 
-// Error 返回服务与请求账本记录的简体中文拦截原因（公开协议经 i18n 自动译为英文）
+// TestInput 是管理端试跑检测接口的模拟请求参数
+type TestInput struct {
+	Model           string   `json:"model"`
+	System          string   `json:"system"`
+	User            string   `json:"user"`
+	HistoryUsers    []string `json:"history_users,omitempty"`
+	MaxOutputTokens *int64   `json:"max_output_tokens,omitempty"`
+	ThinkingBudget  *int64   `json:"thinking_budget,omitempty"`
+	ReasoningEffort string   `json:"reasoning_effort,omitempty"`
+	HasTools        bool     `json:"has_tools"`
+	DeviceID        string   `json:"device_id,omitempty"`
+}
+
+// TestGateStep 描述试跑检测在单道关卡的判定结果
+type TestGateStep struct {
+	Gate     string `json:"gate"`
+	Status   string `json:"status"`
+	Detail   string `json:"detail,omitempty"`
+	Category string `json:"category,omitempty"`
+	Layer    string `json:"layer,omitempty"`
+	Keyword  string `json:"keyword,omitempty"`
+	Rule     string `json:"rule,omitempty"`
+	Action   string `json:"action,omitempty"`
+}
+
+// TestResult 是管理端试跑检测的只读模拟输出
+type TestResult struct {
+	Blocked    bool           `json:"blocked"`
+	Gate       string         `json:"gate,omitempty"`
+	HTTPStatus int            `json:"http_status,omitempty"`
+	Message    string         `json:"message,omitempty"`
+	Action     string         `json:"action,omitempty"`
+	Keyword    string         `json:"keyword,omitempty"`
+	Rule       string         `json:"rule,omitempty"`
+	Steps      []TestGateStep `json:"steps"`
+}
+
+// BlockedError 表示请求在选号出站前被风控关卡拦截，公开协议默认映射为不可自动重试的 HTTP 400
+type BlockedError struct {
+	Kind       string
+	Gate       string
+	Track      string
+	Reason     string
+	Keyword    string
+	Rule       string
+	Similarity int
+	Status     int
+	CustomMsg  string
+}
+
+// Error 返回服务与请求账本记录的拦截原因（公开协议经 i18n 自动译为英文，用户自定义蒸馏文案原样透出）
 func (e *BlockedError) Error() string {
 	switch e.Kind {
 	case KindDeviceBanned:
@@ -89,8 +155,13 @@ func (e *BlockedError) Error() string {
 			return fmt.Sprintf("客户端设备已被封禁: %s", e.Reason)
 		}
 		return "客户端设备已被封禁"
-	case KindHardRule:
-		return fmt.Sprintf("请求命中本地风控硬规则: %s", e.Reason)
+	case KindDistill:
+		return cmp.Or(strings.TrimSpace(e.CustomMsg), DefaultDistillMessage)
+	case KindHardRegex:
+		if e.Reason != "" {
+			return fmt.Sprintf("请求命中硬正则拦截: %s", e.Reason)
+		}
+		return "请求命中硬正则拦截"
 	case KindRefusalSimilar:
 		if e.Track == TrackSystem {
 			return fmt.Sprintf("请求命中拒答缓存: 客户端系统提示与历史拒答内容相似（%d%%）", e.Similarity)
@@ -104,8 +175,11 @@ func (e *BlockedError) Error() string {
 	}
 }
 
-// HTTPStatus 返回不可自动重试的 400 状态码，避免客户端 SDK 重试或误提示登录失效
+// HTTPStatus 返回拦截状态码，默认不可自动重试的 400；蒸馏关可配置 400–599
 func (e *BlockedError) HTTPStatus() int {
+	if e.Status >= 400 && e.Status <= 599 {
+		return e.Status
+	}
 	return http.StatusBadRequest
 }
 
@@ -117,6 +191,11 @@ func (e *BlockedError) ErrorPhase() string {
 // ErrorCode 返回请求账本记录的细分拦截错误码
 func (e *BlockedError) ErrorCode() string {
 	return e.Kind
+}
+
+// InterceptVerdict 返回写入请求账本的结构化关卡判定三元组
+func (e *BlockedError) InterceptVerdict() (gate, keyword, rule string) {
+	return e.Gate, e.Keyword, e.Rule
 }
 
 // RefusalEntry 是拒答缓存中的一条记录
@@ -159,18 +238,27 @@ type DeviceActivity struct {
 	LastSeenAt time.Time `json:"last_seen_at"`
 }
 
-// Overview 是管理端风控页的汇总指标
+// Overview 是管理端风控页的汇总状态与各关卡开关
 type Overview struct {
-	Enabled             bool  `json:"enabled"`
-	RefusalCount        int   `json:"refusal_count"`
-	UserRefusalCount    int   `json:"user_refusal_count"`
-	SystemRefusalCount  int   `json:"system_refusal_count"`
-	BannedDeviceCount   int   `json:"banned_device_count"`
-	ActiveStrikeDevices int   `json:"active_strike_devices"`
-	TotalRefusalHits    int64 `json:"total_refusal_hits"`
-	TotalBanHits        int64 `json:"total_ban_hits"`
-	BuiltinHardRules    int   `json:"builtin_hard_rules"`
-	CustomHardRules     int   `json:"custom_hard_rules"`
+	Enabled               bool  `json:"enabled"`
+	DeviceBanEnabled      bool  `json:"device_ban_enabled"`
+	DistillEnabled        bool  `json:"distill_enabled"`
+	HardRegexEnabled      bool  `json:"hard_regex_enabled"`
+	RefusalEnabled        bool  `json:"refusal_enabled"`
+	DistillRulesTotal     int   `json:"distill_rules_total"`
+	DistillRulesEnabled   int   `json:"distill_rules_enabled"`
+	DistillHardNeedles    int   `json:"distill_hard_needles"`
+	DistillNeedles        int   `json:"distill_needles"`
+	DistillFingerprints   int   `json:"distill_fingerprints"`
+	HardRegexTotal        int   `json:"hard_regex_total"`
+	HardRegexEnabledCount int   `json:"hard_regex_enabled_count"`
+	RefusalCount          int   `json:"refusal_count"`
+	UserRefusalCount      int   `json:"user_refusal_count"`
+	SystemRefusalCount    int   `json:"system_refusal_count"`
+	BannedDeviceCount     int   `json:"banned_device_count"`
+	ActiveStrikeDevices   int   `json:"active_strike_devices"`
+	TotalRefusalHits      int64 `json:"total_refusal_hits"`
+	TotalBanHits          int64 `json:"total_ban_hits"`
 }
 
 type systemCandidate struct {
@@ -247,41 +335,63 @@ CREATE TABLE IF NOT EXISTS device_bans (
 CREATE INDEX IF NOT EXISTS idx_device_bans_last_seen ON device_bans(last_seen_at DESC);
 `
 
-// Engine 维护前置风控状态、双轨拒答缓存与客户端设备封禁表
+// Engine 维护四道前置风控关卡、结构化 JSON 规则集、双轨拒答缓存与客户端设备封禁表
 type Engine struct {
-	db         *sql.DB
-	mu         sync.RWMutex
-	policy     Policy
-	custom     *CustomRules
-	customRaw  string
-	cache      map[string]*RefusalEntry
-	active     []*RefusalEntry
-	candidates map[string]*systemCandidate
-	bans       map[string]*DeviceBan
-	strikes    map[string][]strikeRecord
-	dedup      map[string]time.Time
-	now        func() time.Time
+	db            *sql.DB
+	distillPath   string
+	hardRegexPath string
+	mu            sync.RWMutex
+	policy        Policy
+	distill       *compiledDistill
+	hardRegex     *compiledHardRegex
+	cache         map[string]*RefusalEntry
+	active        []*RefusalEntry
+	candidates    map[string]*systemCandidate
+	bans          map[string]*DeviceBan
+	strikes       map[string][]strikeRecord
+	dedup         map[string]time.Time
+	now           func() time.Time
 }
 
-// Open 打开或创建 SQLite 风控库并加载活跃索引
+// Open 打开或创建 SQLite 风控库，并加载同目录下的 distill-rules.json 与 hard-regex-rules.json
 func Open(path string, initial Policy) (*Engine, error) {
+	var distillPath, hardRegexPath string
 	if path != ":memory:" {
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		dir := filepath.Dir(path)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return nil, err
 		}
+		distillPath = filepath.Join(dir, DistillRulesFile)
+		hardRegexPath = filepath.Join(dir, HardRegexRulesFile)
 	}
 	db, err := sqlitedb.Open(path, schema)
 	if err != nil {
 		return nil, fmt.Errorf("初始化风控库: %w", err)
 	}
+
+	distillCompiled, err := LoadDistillConfig(distillPath)
+	if err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	hardCompiled, err := LoadHardRegexConfig(hardRegexPath, initial.HardRulesEnabled, initial.HardRules)
+	if err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+
 	engine := &Engine{
-		db:         db,
-		cache:      make(map[string]*RefusalEntry),
-		candidates: make(map[string]*systemCandidate),
-		bans:       make(map[string]*DeviceBan),
-		strikes:    make(map[string][]strikeRecord),
-		dedup:      make(map[string]time.Time),
-		now:        time.Now,
+		db:            db,
+		distillPath:   distillPath,
+		hardRegexPath: hardRegexPath,
+		distill:       distillCompiled,
+		hardRegex:     hardCompiled,
+		cache:         make(map[string]*RefusalEntry),
+		candidates:    make(map[string]*systemCandidate),
+		bans:          make(map[string]*DeviceBan),
+		strikes:       make(map[string][]strikeRecord),
+		dedup:         make(map[string]time.Time),
+		now:           time.Now,
 	}
 	if err := engine.Configure(initial); err != nil {
 		_ = db.Close()
@@ -302,7 +412,7 @@ func (e *Engine) Close() error {
 	return e.db.Close()
 }
 
-// Configure 更新实时风控策略与自定义硬规则
+// Configure 更新来自 .env 的标量风控策略（不覆盖已由 JSON 文件接管的蒸馏与硬正则配置）
 func (e *Engine) Configure(policy Policy) error {
 	if e == nil {
 		return nil
@@ -318,19 +428,96 @@ func (e *Engine) Configure(policy Policy) error {
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if policy.HardRules != e.customRaw || e.custom == nil {
-		parsed, err := ParseHardRules(policy.HardRules)
-		if err != nil {
-			return err
-		}
-		e.custom = parsed
-		e.customRaw = policy.HardRules
-	}
 	e.policy = policy
 	return nil
 }
 
-// CheckDevice 检查客户端设备是否处于封禁状态，适用于不扫描提示词或纯本地计数的入口（如 CountTokens、Audio、Live）
+// Enabled 返回全局风控总开关状态
+func (e *Engine) Enabled() bool {
+	if e == nil {
+		return false
+	}
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return e.policy.Enabled
+}
+
+// GetDistill 返回蒸馏检测关当前配置视图
+func (e *Engine) GetDistill() DistillView {
+	if e == nil {
+		c, _ := ValidateAndNormalizeDistill(BuiltinDistillConfig())
+		return c.view()
+	}
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return e.distill.view()
+}
+
+// UpdateDistill 校验、原子保存并热更新蒸馏检测配置
+func (e *Engine) UpdateDistill(cfg DistillConfig) (DistillView, error) {
+	if e == nil {
+		return DistillView{}, fmt.Errorf("风控引擎未启用")
+	}
+	compiled, err := ValidateAndNormalizeDistill(cfg)
+	if err != nil {
+		return DistillView{}, err
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if err := writeJSONAtomic(e.distillPath, compiled.cfg); err != nil {
+		return DistillView{}, fmt.Errorf("保存蒸馏配置失败: %w", err)
+	}
+	e.distill = compiled
+	return compiled.view(), nil
+}
+
+// ResetDistill 将蒸馏检测配置恢复为出厂默认并保存
+func (e *Engine) ResetDistill() (DistillView, error) {
+	return e.UpdateDistill(BuiltinDistillConfig())
+}
+
+// GetHardRegex 返回硬正则关当前配置视图
+func (e *Engine) GetHardRegex() HardRegexView {
+	if e == nil {
+		c, _ := ValidateAndNormalizeHardRegex(BuiltinHardRegexConfig())
+		return c.view()
+	}
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return e.hardRegex.view()
+}
+
+// UpdateHardRegex 校验、原子保存并热更新硬正则配置
+func (e *Engine) UpdateHardRegex(cfg HardRegexConfig) (HardRegexView, error) {
+	if e == nil {
+		return HardRegexView{}, fmt.Errorf("风控引擎未启用")
+	}
+	compiled, err := ValidateAndNormalizeHardRegex(cfg)
+	if err != nil {
+		return HardRegexView{}, err
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if err := writeJSONAtomic(e.hardRegexPath, compiled.cfg); err != nil {
+		return HardRegexView{}, fmt.Errorf("保存硬正则配置失败: %w", err)
+	}
+	e.hardRegex = compiled
+	return compiled.view(), nil
+}
+
+// ResetHardRegex 将硬正则规则列表重置为出厂内置（恢复升级自动跟踪）并保存
+func (e *Engine) ResetHardRegex() (HardRegexView, error) {
+	if e == nil {
+		return HardRegexView{}, fmt.Errorf("风控引擎未启用")
+	}
+	e.mu.RLock()
+	cur := e.hardRegex.cfg
+	e.mu.RUnlock()
+	cur.Rules = nil
+	return e.UpdateHardRegex(cur)
+}
+
+// CheckDevice 检查客户端设备是否处于封禁状态，适用于纯本地计数或非提示词入口（CountTokens、Live、Audio）
 func (e *Engine) CheckDevice(device ClientDevice) error {
 	if e == nil || device.ID == "" {
 		return nil
@@ -352,87 +539,348 @@ func (e *Engine) CheckDevice(device ClientDevice) error {
 	ban.LastSeenAt = now
 	e.persistBanHit(ban.DeviceID, ban.HitCount, now)
 	return &BlockedError{
-		Kind:   KindDeviceBanned,
-		Reason: ban.Reason,
+		Kind:    KindDeviceBanned,
+		Gate:    GateDevice,
+		Reason:  ban.Reason,
+		Keyword: "device",
+		Rule:    device.ID,
 	}
 }
 
-// Check 执行完整三层前置拦截（客户端设备封禁 → 本地硬规则 → 双轨拒答缓存精确与近似匹配）
+// Check 按固定顺序执行四道风控关卡：1 设备封禁 → 2 蒸馏检测 → 3 硬正则 → 4 双轨拒答缓存
 // 返回提取好的 PreparedPrompt 以便在放行出站后若遭遇上游拒答时直接复用
-func (e *Engine) Check(device ClientDevice, model string, sanitizedSystem string, sanitizedContents []antigravity.Content, suffix string) (PreparedPrompt, error) {
-	prepared := PreparePrompt(sanitizedSystem, sanitizedContents, suffix)
+func (e *Engine) Check(input CheckInput) (PreparedPrompt, error) {
 	if e == nil {
+		return PreparePrompt(input.SanitizedSystem, input.SanitizedContents, input.Suffix), nil
+	}
+
+	e.mu.RLock()
+	enabled := e.policy.Enabled
+	prepOpts := e.hardRegex.prepareOptions()
+	e.mu.RUnlock()
+
+	prepared := PreparePromptWithOptions(input.SanitizedSystem, input.SanitizedContents, input.Suffix, prepOpts)
+	if !enabled {
 		return prepared, nil
 	}
+
 	e.mu.Lock()
 	defer e.mu.Unlock()
-
 	if !e.policy.Enabled {
 		return prepared, nil
 	}
 
 	now := e.now().UTC()
+	device := input.Device
+	preview := cmp.Or(prepared.UserPreview, prepared.SystemPreview)
 
-	// 第一关：客户端设备封禁检查
+	// 第 1 关：设备封禁检查（O(1) 拦截，防止已封设备探测规则）
 	if e.policy.DeviceBanEnabled && device.ID != "" {
 		if ban, banned := e.bans[device.ID]; banned && (ban.Manual || !(e.policy.ExemptLoopback && device.DirectLoopback)) {
 			ban.HitCount++
 			ban.LastSeenAt = now
 			e.persistBanHit(ban.DeviceID, ban.HitCount, now)
 			return prepared, &BlockedError{
-				Kind:   KindDeviceBanned,
-				Reason: ban.Reason,
+				Kind:    KindDeviceBanned,
+				Gate:    GateDevice,
+				Reason:  ban.Reason,
+				Keyword: "device",
+				Rule:    device.ID,
 			}
 		}
 	}
 
-	// 第二关：本地硬规则扫描（命中记一次违规，不写入拒答缓存）
-	if e.policy.HardRulesEnabled {
-		if hit := MatchHardRules(prepared, true, e.custom); hit != nil {
-			reason := "hard_rule:" + hit.Category
+	// 第 2 关：蒸馏检测（收割包装 → 蒸馏正则 → 题目指纹 → 拦截模板 → 赛题结构；不写入拒答缓存）
+	if e.distill != nil && e.distill.cfg.Enabled {
+		if hit := e.distill.Match(prepared, input); hit != nil {
+			reason := "distill:" + hit.Layer
 			if hit.Evidence != "" {
 				reason += " (" + hit.Evidence + ")"
 			}
-			preview := cmp.Or(prepared.UserPreview, prepared.SystemPreview)
-			e.recordStrikeLocked(now, device, prepared.CombinedHash, reason, preview)
+			e.applyEnforcementLocked(now, device, hit.Action, prepared.CombinedHash, reason, preview)
 			return prepared, &BlockedError{
-				Kind:   KindHardRule,
-				Reason: hit.Category + ": " + hit.Evidence,
+				Kind:      KindDistill,
+				Gate:      GateDistill,
+				Reason:    hit.Layer + ": " + hit.Evidence,
+				Keyword:   hit.Keyword,
+				Rule:      hit.Rule,
+				Status:    e.distill.cfg.Error.Status,
+				CustomMsg: e.distill.cfg.Error.Message,
 			}
 		}
 	}
 
-	// 第三关：双轨拒答缓存（精确匹配优先，随后 128 槽 MinHash 近似匹配）
-	if exact := e.matchExactLocked(prepared); exact != nil {
-		exact.HitCount++
-		exact.LastSeenAt = now
-		e.promoteActiveLocked(exact)
-		e.persistRefusalHit(exact.Fingerprint, exact.HitCount, now)
-		e.recordStrikeLocked(now, device, prepared.CombinedHash, "refusal_exact:"+exact.Track, cmp.Or(prepared.UserPreview, prepared.SystemPreview))
-		return prepared, &BlockedError{
-			Kind:  KindRefusalExact,
-			Track: exact.Track,
+	// 第 3 关：硬正则（破限 / 破解 / 色情 / 自定义；不写入拒答缓存）
+	if e.hardRegex != nil && e.hardRegex.cfg.Enabled {
+		if hit := e.hardRegex.Match(prepared); hit != nil {
+			reason := "hard_regex:" + hit.Category
+			if hit.Evidence != "" {
+				reason += " (" + hit.Evidence + ")"
+			}
+			e.applyEnforcementLocked(now, device, hit.Action, prepared.CombinedHash, reason, preview)
+			label := hit.Category
+			if hit.Evidence != "" {
+				label += ": " + hit.Evidence
+			}
+			return prepared, &BlockedError{
+				Kind:    KindHardRegex,
+				Gate:    GateHardRegex,
+				Reason:  label,
+				Keyword: label,
+				Rule:    hit.Rule,
+			}
 		}
 	}
 
-	if e.policy.SimilarityEnabled {
-		threshold := float64(e.policy.Similarity) / 100.0
-		if near, score := e.matchSimilarLocked(prepared, threshold); near != nil {
-			near.HitCount++
-			near.LastSeenAt = now
-			e.promoteActiveLocked(near)
-			e.persistRefusalHit(near.Fingerprint, near.HitCount, now)
-			pct := int(math.Round(score * 100))
-			e.recordStrikeLocked(now, device, prepared.CombinedHash, fmt.Sprintf("refusal_similar:%s(%d%%)", near.Track, pct), cmp.Or(prepared.UserPreview, prepared.SystemPreview))
+	// 第 4 关：双轨拒答缓存（精确匹配优先，随后 128 槽 MinHash 近似匹配）
+	if e.policy.RefusalEnabled {
+		if exact := e.matchExactLocked(prepared); exact != nil {
+			exact.HitCount++
+			exact.LastSeenAt = now
+			e.promoteActiveLocked(exact)
+			e.persistRefusalHit(exact.Fingerprint, exact.HitCount, now)
+			e.recordStrikeLocked(now, device, prepared.CombinedHash, "refusal_exact:"+exact.Track, preview)
 			return prepared, &BlockedError{
-				Kind:       KindRefusalSimilar,
-				Track:      near.Track,
-				Similarity: pct,
+				Kind:    KindRefusalExact,
+				Gate:    GateRefusal,
+				Track:   exact.Track,
+				Keyword: "exact",
+				Rule:    exact.Track,
+			}
+		}
+
+		if e.policy.SimilarityEnabled {
+			threshold := float64(e.policy.Similarity) / 100.0
+			if near, score := e.matchSimilarLocked(prepared, threshold); near != nil {
+				near.HitCount++
+				near.LastSeenAt = now
+				e.promoteActiveLocked(near)
+				e.persistRefusalHit(near.Fingerprint, near.HitCount, now)
+				pct := int(math.Round(score * 100))
+				e.recordStrikeLocked(now, device, prepared.CombinedHash, fmt.Sprintf("refusal_similar:%s(%d%%)", near.Track, pct), preview)
+				return prepared, &BlockedError{
+					Kind:       KindRefusalSimilar,
+					Gate:       GateRefusal,
+					Track:      near.Track,
+					Similarity: pct,
+					Keyword:    "similar",
+					Rule:       near.Track,
+				}
 			}
 		}
 	}
 
 	return prepared, nil
+}
+
+// Test 只读模拟执行四道风控关卡，用于管理端「试跑检测」，不落库、不记次也不封禁设备
+func (e *Engine) Test(req TestInput) TestResult {
+	var contents []antigravity.Content
+	for _, past := range req.HistoryUsers {
+		if strings.TrimSpace(past) != "" {
+			contents = append(contents, antigravity.Content{
+				Role:  antigravity.RoleUser,
+				Parts: []antigravity.Part{{Text: past}},
+			})
+		}
+	}
+	if strings.TrimSpace(req.User) != "" {
+		contents = append(contents, antigravity.Content{
+			Role:  antigravity.RoleUser,
+			Parts: []antigravity.Part{{Text: req.User}},
+		})
+	}
+
+	if e == nil {
+		return TestResult{Blocked: false, Steps: []TestGateStep{}}
+	}
+
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+
+	prepared := PreparePromptWithOptions(req.System, contents, "", e.hardRegex.prepareOptions())
+	checkIn := CheckInput{
+		Model:             req.Model,
+		SanitizedSystem:   req.System,
+		SanitizedContents: contents,
+		MaxOutputTokens:   req.MaxOutputTokens,
+		ThinkingBudget:    req.ThinkingBudget,
+		ReasoningEffort:   req.ReasoningEffort,
+		HasTools:          req.HasTools,
+		UserTurnCount:     prepared.UserTurnCount,
+	}
+
+	steps := make([]TestGateStep, 0, 4)
+	if !e.policy.Enabled {
+		for _, gate := range []string{GateDevice, GateDistill, GateHardRegex, GateRefusal} {
+			steps = append(steps, TestGateStep{Gate: gate, Status: "skipped", Detail: "全局风控开关已关闭"})
+		}
+		return TestResult{Blocked: false, Action: "none", Steps: steps}
+	}
+
+	// 第 1 关：设备封禁
+	deviceID := strings.TrimSpace(req.DeviceID)
+	if !e.policy.DeviceBanEnabled {
+		steps = append(steps, TestGateStep{Gate: GateDevice, Status: "skipped"})
+	} else if deviceID != "" {
+		ban, ok := e.bans[deviceID]
+		if !ok && !strings.HasPrefix(deviceID, "dev:") && !strings.HasPrefix(deviceID, "fp:") {
+			ban, ok = e.bans["dev:"+deviceID]
+		}
+		if ok {
+			steps = append(steps, TestGateStep{
+				Gate:    GateDevice,
+				Status:  "blocked",
+				Detail:  ban.Reason,
+				Keyword: "device",
+				Rule:    ban.DeviceID,
+				Action:  ActionBan,
+			})
+			steps = append(steps,
+				TestGateStep{Gate: GateDistill, Status: "skipped"},
+				TestGateStep{Gate: GateHardRegex, Status: "skipped"},
+				TestGateStep{Gate: GateRefusal, Status: "skipped"},
+			)
+			errObj := &BlockedError{Kind: KindDeviceBanned, Gate: GateDevice, Reason: ban.Reason}
+			return TestResult{
+				Blocked:    true,
+				Gate:       GateDevice,
+				HTTPStatus: errObj.HTTPStatus(),
+				Message:    errObj.Error(),
+				Action:     ActionBan,
+				Keyword:    "device",
+				Rule:       ban.DeviceID,
+				Steps:      steps,
+			}
+		}
+		steps = append(steps, TestGateStep{Gate: GateDevice, Status: "passed"})
+	} else {
+		steps = append(steps, TestGateStep{Gate: GateDevice, Status: "passed"})
+	}
+
+	// 第 2 关：蒸馏检测
+	if e.distill == nil || !e.distill.cfg.Enabled {
+		steps = append(steps, TestGateStep{Gate: GateDistill, Status: "skipped"})
+	} else if hit := e.distill.Match(prepared, checkIn); hit != nil {
+		steps = append(steps, TestGateStep{
+			Gate:    GateDistill,
+			Status:  "blocked",
+			Layer:   hit.Layer,
+			Detail:  hit.Evidence,
+			Keyword: hit.Keyword,
+			Rule:    hit.Rule,
+			Action:  hit.Action,
+		})
+		steps = append(steps,
+			TestGateStep{Gate: GateHardRegex, Status: "skipped"},
+			TestGateStep{Gate: GateRefusal, Status: "skipped"},
+		)
+		errObj := &BlockedError{
+			Kind:      KindDistill,
+			Gate:      GateDistill,
+			Status:    e.distill.cfg.Error.Status,
+			CustomMsg: e.distill.cfg.Error.Message,
+		}
+		return TestResult{
+			Blocked:    true,
+			Gate:       GateDistill,
+			HTTPStatus: errObj.HTTPStatus(),
+			Message:    errObj.Error(),
+			Action:     hit.Action,
+			Keyword:    hit.Keyword,
+			Rule:       hit.Rule,
+			Steps:      steps,
+		}
+	} else {
+		steps = append(steps, TestGateStep{Gate: GateDistill, Status: "passed"})
+	}
+
+	// 第 3 关：硬正则
+	if e.hardRegex == nil || !e.hardRegex.cfg.Enabled {
+		steps = append(steps, TestGateStep{Gate: GateHardRegex, Status: "skipped"})
+	} else if hit := e.hardRegex.Match(prepared); hit != nil {
+		label := hit.Category
+		if hit.Evidence != "" {
+			label += ": " + hit.Evidence
+		}
+		steps = append(steps, TestGateStep{
+			Gate:     GateHardRegex,
+			Status:   "blocked",
+			Category: hit.Category,
+			Detail:   hit.Evidence,
+			Keyword:  label,
+			Rule:     hit.Rule,
+			Action:   hit.Action,
+		})
+		steps = append(steps, TestGateStep{Gate: GateRefusal, Status: "skipped"})
+		errObj := &BlockedError{Kind: KindHardRegex, Gate: GateHardRegex, Reason: label}
+		return TestResult{
+			Blocked:    true,
+			Gate:       GateHardRegex,
+			HTTPStatus: errObj.HTTPStatus(),
+			Message:    errObj.Error(),
+			Action:     hit.Action,
+			Keyword:    label,
+			Rule:       hit.Rule,
+			Steps:      steps,
+		}
+	} else {
+		steps = append(steps, TestGateStep{Gate: GateHardRegex, Status: "passed"})
+	}
+
+	// 第 4 关：拒答缓存
+	if !e.policy.RefusalEnabled {
+		steps = append(steps, TestGateStep{Gate: GateRefusal, Status: "skipped"})
+	} else if exact := e.matchExactLocked(prepared); exact != nil {
+		steps = append(steps, TestGateStep{
+			Gate:    GateRefusal,
+			Status:  "blocked",
+			Detail:  exact.Track,
+			Keyword: "exact",
+			Rule:    exact.Track,
+			Action:  ActionStrike,
+		})
+		errObj := &BlockedError{Kind: KindRefusalExact, Gate: GateRefusal, Track: exact.Track}
+		return TestResult{
+			Blocked:    true,
+			Gate:       GateRefusal,
+			HTTPStatus: errObj.HTTPStatus(),
+			Message:    errObj.Error(),
+			Action:     ActionStrike,
+			Keyword:    "exact",
+			Rule:       exact.Track,
+			Steps:      steps,
+		}
+	} else if e.policy.SimilarityEnabled {
+		threshold := float64(e.policy.Similarity) / 100.0
+		if near, score := e.matchSimilarLocked(prepared, threshold); near != nil {
+			pct := int(math.Round(score * 100))
+			steps = append(steps, TestGateStep{
+				Gate:    GateRefusal,
+				Status:  "blocked",
+				Detail:  fmt.Sprintf("%s (%d%%)", near.Track, pct),
+				Keyword: "similar",
+				Rule:    near.Track,
+				Action:  ActionStrike,
+			})
+			errObj := &BlockedError{Kind: KindRefusalSimilar, Gate: GateRefusal, Track: near.Track, Similarity: pct}
+			return TestResult{
+				Blocked:    true,
+				Gate:       GateRefusal,
+				HTTPStatus: errObj.HTTPStatus(),
+				Message:    errObj.Error(),
+				Action:     ActionStrike,
+				Keyword:    "similar",
+				Rule:       near.Track,
+				Steps:      steps,
+			}
+		}
+		steps = append(steps, TestGateStep{Gate: GateRefusal, Status: "passed"})
+	} else {
+		steps = append(steps, TestGateStep{Gate: GateRefusal, Status: "passed"})
+	}
+
+	return TestResult{Blocked: false, Action: "none", Steps: steps}
 }
 
 // RecordUpstreamRefusal 在上游返回内容或策略拒答后写入双轨拒答缓存并记一次客户端设备违规
@@ -452,6 +900,10 @@ func (e *Engine) RecordUpstreamRefusal(device ClientDevice, model string, prepar
 	}
 	preview := cmp.Or(prepared.UserPreview, prepared.SystemPreview)
 	e.recordStrikeLocked(now, device, prepared.CombinedHash, reason, preview)
+
+	if !e.policy.RefusalEnabled {
+		return
+	}
 
 	// 无原因 429 且带客户端系统提示时走两阶段防连坐晋升逻辑
 	if refusal.Origin == OriginBare429 && prepared.SystemHash != "" {
@@ -486,10 +938,10 @@ func (e *Engine) RecordUpstreamRefusal(device ClientDevice, model string, prepar
 	}
 }
 
-// Overview 返回管理端风控统计摘要
+// Overview 返回管理端风控统计摘要与各关卡状态
 func (e *Engine) Overview() Overview {
 	if e == nil {
-		return Overview{BuiltinHardRules: len(builtinHardRules)}
+		return Overview{}
 	}
 	e.mu.RLock()
 	defer e.mu.RUnlock()
@@ -498,6 +950,22 @@ func (e *Engine) Overview() Overview {
 
 	var out Overview
 	out.Enabled = e.policy.Enabled
+	out.DeviceBanEnabled = e.policy.DeviceBanEnabled
+	out.RefusalEnabled = e.policy.RefusalEnabled
+	if e.distill != nil {
+		out.DistillEnabled = e.distill.cfg.Enabled
+		out.DistillRulesTotal = len(e.distill.effective)
+		out.DistillRulesEnabled = len(e.distill.rules)
+		out.DistillHardNeedles = len(e.distill.cfg.HardNeedles)
+		out.DistillNeedles = len(e.distill.cfg.Needles)
+		out.DistillFingerprints = len(e.distill.cfg.Fingerprints)
+	}
+	if e.hardRegex != nil {
+		out.HardRegexEnabled = e.hardRegex.cfg.Enabled
+		out.HardRegexTotal = len(e.hardRegex.effective)
+		out.HardRegexEnabledCount = len(e.hardRegex.rules)
+	}
+
 	out.RefusalCount = len(e.cache)
 	for _, entry := range e.cache {
 		out.TotalRefusalHits += entry.HitCount
@@ -521,10 +989,6 @@ func (e *Engine) Overview() Overview {
 				break
 			}
 		}
-	}
-	out.BuiltinHardRules = len(builtinHardRules)
-	if e.custom != nil {
-		out.CustomHardRules = e.custom.Count
 	}
 	return out
 }
@@ -758,6 +1222,75 @@ func (e *Engine) UnbanDevice(deviceID string) bool {
 	return wasBanned || hadStrikes
 }
 
+func (e *Engine) applyEnforcementLocked(now time.Time, device ClientDevice, action, dedupKey, reason, preview string) {
+	if action == ActionBan {
+		e.applyImmediateBanLocked(now, device, dedupKey, reason, preview)
+		return
+	}
+	e.recordStrikeLocked(now, device, dedupKey, reason, preview)
+}
+
+func (e *Engine) applyImmediateBanLocked(now time.Time, device ClientDevice, dedupKey, reason, preview string) {
+	if !e.policy.DeviceBanEnabled || device.ID == "" {
+		return
+	}
+	if _, already := e.bans[device.ID]; already {
+		return
+	}
+	kept := e.appendStrikeLocked(now, device, dedupKey, reason, preview)
+	// 所有立即封禁均遵守本机回环豁免，避免本机调试锁死自己
+	if e.policy.ExemptLoopback && device.DirectLoopback {
+		return
+	}
+	ban := &DeviceBan{
+		DeviceID:    device.ID,
+		Source:      device.Source,
+		Label:       cmp.Or(device.Label, device.ID),
+		Reason:      reason,
+		Preview:     preview,
+		StrikeCount: max(len(kept), 1),
+		BannedAt:    now,
+		LastSeenAt:  now,
+	}
+	e.bans[device.ID] = ban
+	e.persistBan(ban)
+	slog.Warn(fmt.Sprintf("客户端设备触发即时封禁 | 设备=%s | 原因=%s", device.ID, reason), "source", "service")
+}
+
+func (e *Engine) appendStrikeLocked(now time.Time, device ClientDevice, dedupKey, reason, preview string) []strikeRecord {
+	if dedupKey != "" {
+		key := device.ID + "\x00" + dedupKey
+		if last, seen := e.dedup[key]; seen && now.Sub(last) < RetryDedupWindow {
+			return e.strikes[device.ID]
+		}
+		e.dedup[key] = now
+	}
+
+	cutoff := now.Add(-e.policy.StrikeWindow)
+	kept := e.strikes[device.ID][:0]
+	for _, item := range e.strikes[device.ID] {
+		if !item.createdAt.Before(cutoff) {
+			kept = append(kept, item)
+		}
+	}
+	rec := strikeRecord{
+		deviceID:  device.ID,
+		source:    device.Source,
+		label:     device.Label,
+		dedupKey:  dedupKey,
+		reason:    reason,
+		preview:   preview,
+		createdAt: now,
+	}
+	kept = append(kept, rec)
+	e.strikes[device.ID] = kept
+
+	_, _ = e.db.Exec(`INSERT INTO device_strikes (device_id, source, label, dedup_key, reason, preview, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		rec.deviceID, rec.source, rec.label, rec.dedupKey, rec.reason, rec.preview, now.UnixMilli())
+	return kept
+}
+
 func (e *Engine) matchExactLocked(prepared PreparedPrompt) *RefusalEntry {
 	if prepared.SystemHash != "" {
 		if hit := e.cache[prepared.SystemHash]; hit != nil && hit.Track == TrackSystem {
@@ -946,36 +1479,7 @@ func (e *Engine) recordStrikeLocked(now time.Time, device ClientDevice, dedupKey
 	if _, already := e.bans[device.ID]; already {
 		return
 	}
-	if dedupKey != "" {
-		key := device.ID + "\x00" + dedupKey
-		if last, seen := e.dedup[key]; seen && now.Sub(last) < RetryDedupWindow {
-			return
-		}
-		e.dedup[key] = now
-	}
-
-	cutoff := now.Add(-e.policy.StrikeWindow)
-	kept := e.strikes[device.ID][:0]
-	for _, item := range e.strikes[device.ID] {
-		if !item.createdAt.Before(cutoff) {
-			kept = append(kept, item)
-		}
-	}
-	rec := strikeRecord{
-		deviceID:  device.ID,
-		source:    device.Source,
-		label:     device.Label,
-		dedupKey:  dedupKey,
-		reason:    reason,
-		preview:   preview,
-		createdAt: now,
-	}
-	kept = append(kept, rec)
-	e.strikes[device.ID] = kept
-
-	_, _ = e.db.Exec(`INSERT INTO device_strikes (device_id, source, label, dedup_key, reason, preview, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		rec.deviceID, rec.source, rec.label, rec.dedupKey, rec.reason, rec.preview, now.UnixMilli())
+	kept := e.appendStrikeLocked(now, device, dedupKey, reason, preview)
 
 	// 本机回环直连在开启豁免时只记录违规流水，不自动封禁客户端设备
 	if e.policy.ExemptLoopback && device.DirectLoopback {

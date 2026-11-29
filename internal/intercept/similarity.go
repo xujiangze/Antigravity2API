@@ -46,18 +46,36 @@ var (
 	base64TokenPattern = regexp.MustCompile(`[A-Za-z0-9+/_-]{24,}={0,2}`)
 )
 
+// PrepareOptions 控制蒸馏检测与硬正则共用的扫描文本预处理开关
+type PrepareOptions struct {
+	StripReminders bool
+	ExpandBase64   bool
+}
+
+// DefaultPrepareOptions 返回默认全开的扫描文本预处理开关
+func DefaultPrepareOptions() PrepareOptions {
+	return PrepareOptions{
+		StripReminders: true,
+		ExpandBase64:   true,
+	}
+}
+
 // PreparedPrompt 是从请求提取并清洗后的双轨文本、哈希、近似签名与预览摘要
 type PreparedPrompt struct {
 	// SystemClean 是剥离上游拒绝句、计费头与闭合提醒后的客户端系统提示原文
 	SystemClean string
 	// UserClean 是剥离上游拒绝句、工具结果与闭合提醒并去重后的用户轮原文
 	UserClean string
-	// SystemNorm 与 UserNorm 是归一化后的小写文本
+	// SystemNorm 与 UserNorm 是归一化后的小写文本（固定剥离闭合提醒与环境块，保证拒答缓存指纹稳定）
 	SystemNorm string
 	UserNorm   string
-	// SystemScan 与 UserScan 是在清洗文本基础上附加解码后可读 Base64 内容的硬规则扫描文本
+	// SystemScan 与 UserScan 是按当前预处理开关生成、供硬正则与蒸馏检测扫描的文本
 	SystemScan string
 	UserScan   string
+	// LatestUserScan 是最新一条非工具回传用户轮的扫描文本，供蒸馏检测聚焦当前提问
+	LatestUserScan string
+	// UserTurnCount 是含实质正文的用户轮次数，供蒸馏结构特征判断是否单轮
+	UserTurnCount int
 	// CombinedHash 是 SystemNorm + UserNorm 的精确 SHA-256，用作重试去重键与联合精确指纹
 	CombinedHash string
 	// UserHash 与 SystemHash 分别是 User 轨与 System 轨的独立精确 SHA-256（对应轨为空时为空串）
@@ -71,15 +89,26 @@ type PreparedPrompt struct {
 	SystemPreview string
 }
 
-// PreparePrompt 从经拒绝句擦除后的客户端系统提示与规范消息构建双轨特征
-// 只提取客户端系统提示与 user 轮文本，跳过 assistant 轮与工具调用/工具结果
+// PreparePrompt 以默认预处理选项（去提醒 + 展开 Base64）构建双轨特征
 func PreparePrompt(sanitizedSystem string, sanitizedContents []antigravity.Content, suffix string) PreparedPrompt {
-	sysClean := CleanSegment(dropBillingHeader(sanitizedSystem))
+	return PreparePromptWithOptions(sanitizedSystem, sanitizedContents, suffix, DefaultPrepareOptions())
+}
+
+// PreparePromptWithOptions 从经拒绝句擦除后的客户端系统提示与规范消息构建双轨特征与扫描文本
+// 只提取客户端系统提示与 user 轮文本，跳过 assistant 轮与工具调用/工具结果
+func PreparePromptWithOptions(sanitizedSystem string, sanitizedContents []antigravity.Content, suffix string, opts PrepareOptions) PreparedPrompt {
+	sysRaw := strings.TrimSpace(dropBillingHeader(sanitizedSystem))
+	sysClean := CleanSegment(sysRaw)
 	sysNorm := NormalizeText(sysClean)
 
 	var rawTurns []string
 	var normTurns []string
+	var scanTurns []string
+	var latestScan string
+	userTurnCount := 0
 	seen := make(map[string]bool)
+	seenScan := make(map[string]bool)
+
 	for _, content := range sanitizedContents {
 		if content.Role != antigravity.RoleUser {
 			continue
@@ -94,7 +123,26 @@ func PreparePrompt(sanitizedSystem string, sanitizedContents []antigravity.Conte
 		if len(parts) == 0 {
 			continue
 		}
-		cleaned := CleanSegment(strings.Join(parts, "\n"))
+		joined := strings.TrimSpace(strings.Join(parts, "\n"))
+		if joined == "" {
+			continue
+		}
+		userTurnCount++
+
+		scanTurn := joined
+		if opts.StripReminders {
+			scanTurn = CleanSegment(joined)
+		}
+		if scanTurn != "" {
+			latestScan = scanTurn
+			scanKey := NormalizeText(scanTurn)
+			if scanKey != "" && !seenScan[scanKey] {
+				seenScan[scanKey] = true
+				scanTurns = append(scanTurns, scanTurn)
+			}
+		}
+
+		cleaned := CleanSegment(joined)
 		norm := NormalizeText(cleaned)
 		if norm == "" || seen[norm] {
 			continue
@@ -103,10 +151,28 @@ func PreparePrompt(sanitizedSystem string, sanitizedContents []antigravity.Conte
 		rawTurns = append(rawTurns, cleaned)
 		normTurns = append(normTurns, norm)
 	}
-	if suffixClean := CleanSegment(suffix); suffixClean != "" {
-		if norm := NormalizeText(suffixClean); norm != "" && !seen[norm] {
-			rawTurns = append(rawTurns, suffixClean)
-			normTurns = append(normTurns, norm)
+	if strings.TrimSpace(suffix) != "" {
+		suffixScan := strings.TrimSpace(suffix)
+		if opts.StripReminders {
+			suffixScan = CleanSegment(suffixScan)
+		}
+		if suffixScan != "" {
+			if latestScan == "" {
+				latestScan = suffixScan
+			} else {
+				latestScan = latestScan + "\n" + suffixScan
+			}
+			scanKey := NormalizeText(suffixScan)
+			if scanKey != "" && !seenScan[scanKey] {
+				seenScan[scanKey] = true
+				scanTurns = append(scanTurns, suffixScan)
+			}
+		}
+		if suffixClean := CleanSegment(suffix); suffixClean != "" {
+			if norm := NormalizeText(suffixClean); norm != "" && !seen[norm] {
+				rawTurns = append(rawTurns, suffixClean)
+				normTurns = append(normTurns, norm)
+			}
 		}
 	}
 
@@ -117,13 +183,26 @@ func PreparePrompt(sanitizedSystem string, sanitizedContents []antigravity.Conte
 	}
 	userNorm := strings.Join(normTurns, "\n")
 
+	sysScanBase := sysRaw
+	if opts.StripReminders {
+		sysScanBase = sysClean
+	}
+	userScanBase := strings.Join(scanTurns, "\n")
+	if opts.ExpandBase64 {
+		sysScanBase = appendExpandedBase64(sysScanBase)
+		userScanBase = appendExpandedBase64(userScanBase)
+		latestScan = appendExpandedBase64(latestScan)
+	}
+
 	var out PreparedPrompt
 	out.SystemClean = sysClean
 	out.UserClean = userClean
 	out.SystemNorm = sysNorm
 	out.UserNorm = userNorm
-	out.SystemScan = appendExpandedBase64(sysClean)
-	out.UserScan = appendExpandedBase64(userClean)
+	out.SystemScan = sysScanBase
+	out.UserScan = userScanBase
+	out.LatestUserScan = latestScan
+	out.UserTurnCount = userTurnCount
 
 	if sysNorm != "" || userNorm != "" {
 		out.CombinedHash = hashTag("combined", sysNorm, userNorm)

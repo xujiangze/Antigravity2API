@@ -170,9 +170,26 @@ func (s *Service) Generate(ctx context.Context, request antigravity.GenerateRequ
 	request.System = dropBilling(request.System)
 	device := intercept.DeviceFrom(ctx).WithExplicit(request.ClientDevice)
 	sanitizedSystem, sanitizedContents := prompt.Sanitize(request.System, request.Contents)
-	prepared, err := s.intercept.Check(device, request.Model, sanitizedSystem, sanitizedContents, request.Suffix)
+	hasTools := len(request.Tools.Functions) > 0 || len(request.Tools.GoogleSearch) > 0 || request.Tools.Search != nil
+	prepared, err := s.intercept.Check(intercept.CheckInput{
+		Device:            device,
+		Model:             request.Model,
+		SanitizedSystem:   sanitizedSystem,
+		SanitizedContents: sanitizedContents,
+		Suffix:            request.Suffix,
+		MaxOutputTokens:   request.Config.MaxOutputTokens,
+		ThinkingBudget:    request.Config.ThinkingBudget,
+		ReasoningEffort:   request.Config.ReasoningEffort,
+		HasTools:          hasTools,
+	})
 	if err != nil {
 		return nil, err
+	}
+	trace := requestdb.TraceFrom(ctx)
+	if s.intercept != nil && s.intercept.Enabled() {
+		trace.SetIntercept(requestdb.InterceptVerdict{Kind: "pass", By: "clean"})
+	} else {
+		trace.SetIntercept(requestdb.InterceptVerdict{Kind: "pass", By: "unchecked"})
 	}
 	var refusalRecorded atomic.Bool
 	onRefusal := func(accountID string, catalog antigravity.CatalogModel, err error) {
@@ -181,6 +198,12 @@ func (s *Service) Generate(ctx context.Context, request antigravity.GenerateRequ
 		}
 		if refusal, ok := intercept.ClassifyUpstreamRefusal(err, s.quotaAvailable(accountID, catalog)); ok {
 			if refusalRecorded.CompareAndSwap(false, true) {
+				trace.SetIntercept(requestdb.InterceptVerdict{
+					Kind:    "upstream_refusal",
+					By:      "upstream",
+					Keyword: cmp.Or(refusal.Code, string(refusal.Origin)),
+					Rule:    string(refusal.Origin),
+				})
 				s.intercept.RecordUpstreamRefusal(device, request.Model, prepared, refusal)
 			}
 		}
@@ -221,7 +244,6 @@ func (s *Service) Generate(ctx context.Context, request antigravity.GenerateRequ
 	for len(times) < len(request.Contents) {
 		times = append(times, time.Now().Unix())
 	}
-	trace := requestdb.TraceFrom(ctx)
 	deadline := watch(ctx, cfg.RequestTimeout)
 	tried := make(map[string]bool)
 	waited := make(map[string]bool)

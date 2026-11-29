@@ -40,6 +40,7 @@ var Keys = []string{
 	"INTERCEPT_ENABLED",
 	"INTERCEPT_HARD_RULES_ENABLED",
 	"INTERCEPT_HARD_RULES",
+	"INTERCEPT_REFUSAL_ENABLED",
 	"INTERCEPT_SIMILARITY_ENABLED",
 	"INTERCEPT_SIMILARITY",
 	"INTERCEPT_DEVICE_BAN_ENABLED",
@@ -117,10 +118,12 @@ type Config struct {
 	RejectedRules string
 	// InterceptEnabled 控制选号出站前的前置风控总开关
 	InterceptEnabled bool
-	// InterceptHardRulesEnabled 控制本地硬规则拦截开关
+	// InterceptHardRulesEnabled 为旧版硬规则开关，仅在首次缺少 hard-regex-rules.json 时用于自动迁移
 	InterceptHardRulesEnabled bool
-	// InterceptHardRules 是自定义硬规则文本，语法同 rules/rejected.txt
+	// InterceptHardRules 为旧版自定义硬规则文本，仅在首次缺少 hard-regex-rules.json 时用于自动迁移
 	InterceptHardRules string
+	// InterceptRefusalEnabled 控制第 4 关双轨拒答缓存拦截开关
+	InterceptRefusalEnabled bool
 	// InterceptSimilarityEnabled 控制拒答缓存 MinHash 近似拦截开关
 	InterceptSimilarityEnabled bool
 	// InterceptSimilarity 是近似拦截阈值百分比，取 80、85、90 或 95
@@ -193,6 +196,7 @@ func Default() Config {
 		SystemPromptUserTemplate:   prompt.Builtins[prompt.TierMedium].User,
 		InterceptEnabled:           true,
 		InterceptHardRulesEnabled:  true,
+		InterceptRefusalEnabled:    true,
 		InterceptSimilarityEnabled: true,
 		InterceptSimilarity:        90,
 		InterceptDeviceBanEnabled:  true,
@@ -314,6 +318,7 @@ func (c *Config) Set(values map[string]string) error {
 	if value, ok := values["INTERCEPT_HARD_RULES"]; ok {
 		c.InterceptHardRules = value
 	}
+	boolean("INTERCEPT_REFUSAL_ENABLED", &c.InterceptRefusalEnabled)
 	boolean("INTERCEPT_SIMILARITY_ENABLED", &c.InterceptSimilarityEnabled)
 	integer("INTERCEPT_SIMILARITY", &c.InterceptSimilarity)
 	boolean("INTERCEPT_DEVICE_BAN_ENABLED", &c.InterceptDeviceBanEnabled)
@@ -374,6 +379,7 @@ func (c Config) Values() map[string]string {
 		"INTERCEPT_ENABLED":            strconv.FormatBool(c.InterceptEnabled),
 		"INTERCEPT_HARD_RULES_ENABLED": strconv.FormatBool(c.InterceptHardRulesEnabled),
 		"INTERCEPT_HARD_RULES":         c.InterceptHardRules,
+		"INTERCEPT_REFUSAL_ENABLED":    strconv.FormatBool(c.InterceptRefusalEnabled),
 		"INTERCEPT_SIMILARITY_ENABLED": strconv.FormatBool(c.InterceptSimilarityEnabled),
 		"INTERCEPT_SIMILARITY":         strconv.Itoa(c.InterceptSimilarity),
 		"INTERCEPT_DEVICE_BAN_ENABLED": strconv.FormatBool(c.InterceptDeviceBanEnabled),
@@ -475,7 +481,7 @@ var checks = []struct {
 		return nil
 	}},
 	{[]string{"INTERCEPT_HARD_RULES"}, func(c Config) error {
-		if _, err := intercept.ParseHardRules(c.InterceptHardRules); err != nil {
+		if _, err := intercept.ParseLegacyHardRules(c.InterceptHardRules); err != nil {
 			return fmt.Errorf("INTERCEPT_HARD_RULES 无效: %w", err)
 		}
 		return nil
@@ -578,6 +584,7 @@ func (c Config) InterceptPolicy() intercept.Policy {
 		Enabled:           c.InterceptEnabled,
 		HardRulesEnabled:  c.InterceptHardRulesEnabled,
 		HardRules:         c.InterceptHardRules,
+		RefusalEnabled:    c.InterceptRefusalEnabled,
 		SimilarityEnabled: c.InterceptSimilarityEnabled,
 		Similarity:        c.InterceptSimilarity,
 		DeviceBanEnabled:  c.InterceptDeviceBanEnabled,

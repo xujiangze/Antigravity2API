@@ -61,7 +61,7 @@ CREATE TABLE IF NOT EXISTS requests (
  duration_ms INTEGER NOT NULL, first_event_ms INTEGER NOT NULL, queue_ms INTEGER NOT NULL,
  input_tokens INTEGER NOT NULL, cached_tokens INTEGER NOT NULL, reasoning_tokens INTEGER NOT NULL, reply_tokens INTEGER NOT NULL,
  tool_calls INTEGER NOT NULL, cost_usd REAL, error TEXT NOT NULL, attempts TEXT NOT NULL,
- first_output_ms INTEGER NOT NULL DEFAULT 0);
+ first_output_ms INTEGER NOT NULL DEFAULT 0, intercept TEXT NOT NULL DEFAULT '');
 CREATE INDEX IF NOT EXISTS requests_time ON requests(time);
 CREATE INDEX IF NOT EXISTS requests_model_time ON requests(model, time);
 CREATE INDEX IF NOT EXISTS requests_account_time ON requests(account, time);
@@ -158,8 +158,9 @@ type Row struct {
 	ImageOutput bool `json:"-"`
 	// CostUSD 是按上游模型官方单价估算的美元费用，模型没有单价时为 null
 	CostUSD  *float64  `json:"cost_usd"`
-	Error    string    `json:"error"`
-	Attempts []Attempt `json:"attempts"`
+	Error     string    `json:"error"`
+	Attempts  []Attempt `json:"attempts"`
+	Intercept string    `json:"intercept,omitempty"`
 }
 
 // Body 是截断到 BodyLimit 的请求与响应正文，Size 为原始字节数
@@ -449,12 +450,12 @@ func insertRow(tx *sql.Tx, row Row) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	result, err := tx.Exec(`INSERT OR IGNORE INTO requests VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+	result, err := tx.Exec(`INSERT OR IGNORE INTO requests VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		row.ID, row.Time.UnixMilli(), row.ClientRequestID, row.ResponseID, row.Protocol, row.Path, row.APIKey, row.ClientIP,
 		row.UserAgent, row.Stream, row.Model, row.UpstreamModel, row.ModelVersion, row.RequestType, row.PromptTier, row.CascadeID,
 		row.StepIndex, row.Account, row.QuotaGroup, row.Status, row.State, row.ErrorPhase, row.UpstreamStatus, row.ErrorCode,
 		row.DurationMS, row.FirstEventMS, row.QueueMS, row.InputTokens, row.CachedTokens, row.ReasoningTokens, row.ReplyTokens,
-		row.ToolCalls, row.CostUSD, row.Error, string(encoded), row.FirstOutputMS)
+		row.ToolCalls, row.CostUSD, row.Error, string(encoded), row.FirstOutputMS, row.Intercept)
 	if err != nil {
 		return false, err
 	}
