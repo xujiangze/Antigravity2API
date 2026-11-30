@@ -86,6 +86,46 @@ func (s *server) resetInterceptDistill(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, view)
 }
 
+// getInterceptNSFW 返回成人内容检测关当前配置与出厂内置词库/红线/模板参照
+func (s *server) getInterceptNSFW(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, s.deps.Intercept.GetNSFW())
+}
+
+// updateInterceptNSFW 校验、落盘并热更新成人内容检测配置
+func (s *server) updateInterceptNSFW(w http.ResponseWriter, r *http.Request) {
+	if s.deps.Intercept == nil {
+		writeError(w, http.StatusServiceUnavailable, "intercept_unavailable", "风控引擎未启用")
+		return
+	}
+	var input intercept.NSFWConfig
+	if err := decodeJSON(r, &input); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+		return
+	}
+	view, err := s.deps.Intercept.UpdateNSFW(input)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_nsfw_config", err.Error())
+		return
+	}
+	slog.InfoContext(r.Context(), fmt.Sprintf("已更新成人内容检测配置 | 开启=%t | 观察=%t | 词条=%d", view.Enabled, view.Shadow, len(view.Keywords)), "source", "service")
+	writeJSON(w, http.StatusOK, view)
+}
+
+// resetInterceptNSFW 将成人内容检测全部规则与参数恢复为出厂默认
+func (s *server) resetInterceptNSFW(w http.ResponseWriter, r *http.Request) {
+	if s.deps.Intercept == nil {
+		writeError(w, http.StatusServiceUnavailable, "intercept_unavailable", "风控引擎未启用")
+		return
+	}
+	view, err := s.deps.Intercept.ResetNSFW()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "reset_nsfw_failed", err.Error())
+		return
+	}
+	slog.InfoContext(r.Context(), "已恢复成人内容检测出厂默认配置", "source", "service")
+	writeJSON(w, http.StatusOK, view)
+}
+
 // getInterceptHardRegex 返回硬正则关当前配置与出厂内置规则参照
 func (s *server) getInterceptHardRegex(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, s.deps.Intercept.GetHardRegex())

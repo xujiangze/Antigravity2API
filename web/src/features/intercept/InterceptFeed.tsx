@@ -31,6 +31,7 @@ export function InterceptFeed({
   const gateNames: Record<string, string> = {
     device: m.gateDevice,
     distill: m.gateDistill,
+    nsfw: m.gateNsfw,
     'hard-regex': m.gateHardRegex,
     refusal: m.gateRefusal,
     upstream: m.upstreamRefusalTag,
@@ -66,6 +67,7 @@ export function InterceptFeed({
     <ul className="divide-y divide-border">
       {rows.map((row) => {
         const verdict = parseVerdict(row.intercept)
+        const isShadow = verdict?.kind === 'shadow'
         const gateKey =
           verdict?.kind === 'upstream_refusal' ? 'upstream' : (verdict?.by ?? 'hard-regex')
         const isUpstream = gateKey === 'upstream'
@@ -88,16 +90,16 @@ export function InterceptFeed({
               <span className="text-xs text-foreground-subtle tabular-nums">
                 {formatRelative(new Date(row.time), now, locale)}
               </span>
-              {showKind ? (
+              {showKind || isShadow ? (
                 <span
                   className={twMerge(
                     'w-fit rounded-sm px-2 py-1 text-xs whitespace-nowrap',
-                    isUpstream
+                    isUpstream || isShadow
                       ? 'bg-warning-soft text-warning-text'
                       : 'bg-muted text-foreground-muted',
                   )}
                 >
-                  {gateNames[gateKey] ?? gateKey}
+                  {isShadow ? m.shadowTag : (gateNames[gateKey] ?? gateKey)}
                 </span>
               ) : (
                 <span className="hidden md:block" />

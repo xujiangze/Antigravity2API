@@ -22,6 +22,7 @@ export function HitTable({
   const gateLabels: Record<string, string> = {
     device: m.gateDevice,
     distill: m.gateDistill,
+    nsfw: m.gateNsfw,
     'hard-regex': m.gateHardRegex,
     refusal: m.gateRefusal,
   }

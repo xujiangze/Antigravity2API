@@ -1688,5 +1688,83 @@ export const messages: Catalog = {
     testStepBlocked: 'Blockiert',
     testStepPassed: 'Passiert',
     testStepSkipped: 'Übersprungen',
+    gateNsfw: 'NSFW-Erkennung',
+    gateNsfwDesc:
+      'Stufe 3: Mehrsignal-Erkennung für explizite Inhalte mit Komposit-Redlines, Vorlagenähnlichkeit, gewichteter Begriffssumme und Fehlalarm-Schutz.',
+    gateShadow: 'Shadow',
+    railShadowHits: '{count} Shadow-Treffer',
+    statusShadow: 'Shadow-Modus',
+    shadowTag: 'Shadow-Treffer',
+    passShadowLabel: 'Shadow-Modus-Treffer (durchgelassen)',
+    passShadowHint:
+      'Von einer Stufe im Shadow-Modus erkannt; zur Fehlalarm-Prüfung mit Body durchgelassen.',
+    nsfwTitle: 'NSFW-Erkennung konfigurieren',
+    nsfwDescription:
+      'Gespeichert in nsfw-rules.json; startet im Shadow-Modus (nur Audit ohne Blockierung), bis Fehlalarme geprüft wurden.',
+    nsfwShadowCallout:
+      'Shadow-Modus aktiv: Treffer werden ohne Verstoßpunkte oder Sperren durchgelassen, aber im Audit-Protokoll inkl. Body (letzte 1.000) erfasst.',
+    nsfwSaved: 'NSFW-Erkennung gespeichert',
+    nsfwResetDone: 'NSFW-Erkennung auf Standardwerte zurückgesetzt',
+    nsfwResetTitle: 'NSFW-Erkennung auf Werkseinstellungen zurücksetzen?',
+    nsfwResetDescription:
+      'Setzt alle Begriffe, Redlines, Vorlagen, Ausschlüsse, Freigaben, Schwellenwerte und den Shadow-Modus zurück.',
+    nsfwEnabledLabel: 'NSFW-Erkennung aktivieren',
+    nsfwEnabledHint: 'Deaktiviert Stufe 3 vollständig (einschließlich Shadow-Audit).',
+    nsfwShadowLabel: 'Shadow-Modus (nur Audit)',
+    nsfwShadowHint:
+      'Aktiv: nur protokollieren ohne Blockierung; deaktiviert: produktives Blockieren und Sperren.',
+    nsfwMediumThresholdLabel: 'Mittlere Schwelle & Maßnahme',
+    nsfwMediumThresholdHint:
+      'Deduplizierte Begriffspunktzahl für mittlere Maßnahme (Standard 4, Verstoßpunkt).',
+    nsfwHighThresholdLabel: 'Hohe Schwelle & Maßnahme',
+    nsfwHighThresholdHint:
+      'Deduplizierte Begriffspunktzahl für hohe Maßnahme (Standard 8, Sofortsperre).',
+    nsfwSimilarityLabel: 'Statische Vorlagenähnlichkeit',
+    nsfwSimilarityHint:
+      '3-Gramm-Jaccard für 32–1024 Zeichen, 128-Slot-MinHash für längere Texte; schreibt nicht in den Ablehnungs-Cache.',
+    nsfwAntiObfLabel: 'Anti-Obfuskation & Normalisierung',
+    nsfwAntiObfHint:
+      'Entfernt Zero-Width-Zeichen, wandelt Vollbreite/Traditionell um, dekodiert Leet und bereinigt Wortstörzeichen ohne Satzgrenzen zu kreuzen.',
+    nsfwScanPrefillLabel: 'Abschließenden Assistant-Prefill prüfen',
+    nsfwScanPrefillHint:
+      'Prüft die letzte Nachricht bei Rolle assistant; frühere Assistant-Antworten bleiben übersprungen.',
+    nsfwCodeDampenLabel: 'Code- & Bezeichner-Abschwächung',
+    nsfwCodeDampenHint:
+      'Schwächt Begriffe in echten Codeblöcken und Bezeichnern ab (getarnte Prosa und Redlines bleiben unberührt).',
+    nsfwNegationExemptLabel: 'Negations- & Moderationskontext ausnehmen',
+    nsfwNegationExemptHint:
+      'Überspringt Begriffe im selben Satzteil mit Negations- oder Moderationskontext.',
+    nsfwToolsBoostLabel: 'Schwellen-Zuschlag für Tool-Sitzungen',
+    nsfwToolsBoostHint:
+      'Erhöht Schwellenwerte für Coding-Agent-Anfragen mit Werkzeugen prozentual (Standard +50%).',
+    nsfwKeywordsTitle: 'Gewichtete Begriffe (deduplizierte Summe, kein Einzelwort-Block)',
+    nsfwKeywordsHint:
+      'Wiederholte Vorkommen zählen einmal; Einzelgewichte <= 3 erfordern mehrere Signale.',
+    nsfwKeywordSearchPlaceholder: 'Begriffe filtern…',
+    nsfwColTerm: 'Begriff',
+    nsfwTermPlaceholder: 'Schlüsselwort oder Phrase',
+    nsfwColWeight: 'Gewicht',
+    nsfwWordBound: 'Wortgrenze',
+    nsfwRedlinesTitle: 'Komposit-Redlines (Mehrfachmerkmal-Soforttreffer)',
+    nsfwRedlinesHint:
+      'Nur enge Mehrfachmerkmal-Regex (CSAM, explizite Erstellungsabsicht, NSFW-Jailbreak-Header).',
+    nsfwColLabel: 'Label',
+    nsfwLabelPlaceholder: 'Regel-Label (optional)',
+    nsfwTemplatesTitle: 'Statischer NSFW-Vorlagenbestand',
+    nsfwTemplatesHint: 'Kuratierte Adult-RP-/Jailbreak-Vorlagen für duale Ähnlichkeitsprüfung.',
+    nsfwTemplatePlaceholder: 'Bekannte NSFW-Vorlage einfügen (>= 32 Zeichen)…',
+    nsfwExclusionsTitle: 'Legitime Komposit-Ausschlüsse',
+    nsfwExclusionsHint:
+      'Einer pro Zeile; vor der Bewertung maskiert, um Teilwort-Fehlalarme zu verhindern.',
+    nsfwAllowlistTitle: 'Admin-Freigabeliste',
+    nsfwAllowlistHint: 'Eine Zeile pro Phrase oder /Go-Regex/; vor der Prüfung maskiert.',
+    nsfwAllowlistPlaceholder: 'Phrase oder /(?i)custom_safe_pattern/',
+    testAssistantPrefill: 'Abschließender Assistant-Prefill (optional)',
+    testAssistantPrefillPlaceholder: 'Abschließenden Assistant-Prefill simulieren…',
+    testResultShadow: 'Shadow-Treffer (durchgelassen)',
+    testStepShadow: 'Shadow',
+    testScoreSummary: 'Punkte',
+    testMatchedTerms: 'Treffer',
+    testExemptedTerms: 'Ausgenommen',
   },
 }

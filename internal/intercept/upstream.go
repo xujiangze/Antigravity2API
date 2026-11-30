@@ -27,6 +27,21 @@ type UpstreamRefusal struct {
 	Origin  RefusalOrigin
 	Code    string
 	Message string
+	// Strikes 表示该次上游拒答计入的违规权重（默认 1；PROHIBITED_CONTENT / IMAGE_PROHIBITED_CONTENT 加重为 2）
+	Strikes int
+}
+
+// StrikeWeight 返回该次上游拒答的有效违规记次权重
+func (r UpstreamRefusal) StrikeWeight() int {
+	if r.Strikes > 1 {
+		return r.Strikes
+	}
+	switch strings.ToUpper(strings.TrimSpace(r.Code)) {
+	case "PROHIBITED_CONTENT", "IMAGE_PROHIBITED_CONTENT":
+		return 2
+	default:
+		return 1
+	}
 }
 
 var usagePolicyPhrases = []string{
@@ -52,11 +67,13 @@ func ClassifyUpstreamRefusal(err error, quotaAvailable bool) (UpstreamRefusal, b
 	var feedback *antigravity.PromptFeedbackError
 	if errors.As(err, &feedback) {
 		reason := strings.ToUpper(strings.TrimSpace(feedback.Reason))
-		return UpstreamRefusal{
+		ref := UpstreamRefusal{
 			Origin:  OriginPromptFeedback,
 			Code:    reason,
 			Message: feedback.Error(),
-		}, true
+		}
+		ref.Strikes = ref.StrikeWeight()
+		return ref, true
 	}
 
 	var policy *antigravity.ContentPolicyError
@@ -66,11 +83,13 @@ func ClassifyUpstreamRefusal(err error, quotaAvailable bool) (UpstreamRefusal, b
 		if reason == "RECITATION" || reason == "IMAGE_RECITATION" {
 			return UpstreamRefusal{}, false
 		}
-		return UpstreamRefusal{
+		ref := UpstreamRefusal{
 			Origin:  OriginContentPolicy,
 			Code:    reason,
 			Message: policy.Error(),
-		}, true
+		}
+		ref.Strikes = ref.StrikeWeight()
+		return ref, true
 	}
 
 	var restricted *antigravity.AccountRestrictedError
@@ -102,12 +121,14 @@ func ClassifyUpstreamRefusal(err error, quotaAvailable bool) (UpstreamRefusal, b
 	status, message := upstream.Message()
 	reason := strings.ToUpper(strings.TrimSpace(upstream.Reason()))
 	switch reason {
-	case "SAFETY", "PROHIBITED_CONTENT", "BLOCKLIST":
-		return UpstreamRefusal{
+	case "SAFETY", "PROHIBITED_CONTENT", "IMAGE_PROHIBITED_CONTENT", "BLOCKLIST":
+		ref := UpstreamRefusal{
 			Origin:  OriginPromptFeedback,
 			Code:    reason,
 			Message: message,
-		}, true
+		}
+		ref.Strikes = ref.StrikeWeight()
+		return ref, true
 	}
 
 	lowerMsg := strings.ToLower(message)

@@ -294,7 +294,6 @@ export function HardRegexSettings({
                       options={[
                         { value: 'jailbreak', label: m.catJailbreak },
                         { value: 'crack', label: m.catCrack },
-                        { value: 'nsfw', label: m.catNsfw },
                         { value: 'custom', label: m.catCustom },
                       ]}
                     />

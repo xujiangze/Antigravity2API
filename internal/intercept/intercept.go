@@ -26,9 +26,10 @@ const (
 	// RetryDedupWindow 是同一设备对完全相同提示词自动重试时不重复累加违规记次的去重窗口
 	RetryDedupWindow = time.Minute
 
-	// 四道风控关卡标识（严格按执行顺序）
+	// 五道风控关卡标识（严格按执行顺序）
 	GateDevice    = "device"
 	GateDistill   = "distill"
+	GateNSFW      = "nsfw"
 	GateHardRegex = "hard-regex"
 	GateRefusal   = "refusal"
 
@@ -36,6 +37,8 @@ const (
 	KindDeviceBanned = "device_banned"
 	// KindDistill 表示请求命中蒸馏检测
 	KindDistill = "distill_blocked"
+	// KindNSFW 表示请求命中成人内容检测
+	KindNSFW = "nsfw_blocked"
 	// KindHardRegex 表示请求命中硬正则
 	KindHardRegex = "hard_regex"
 	// KindRefusalExact 表示请求命中拒答缓存的精确指纹
@@ -99,32 +102,40 @@ type CheckInput struct {
 
 // TestInput 是管理端试跑检测接口的模拟请求参数
 type TestInput struct {
-	Model           string   `json:"model"`
-	System          string   `json:"system"`
-	User            string   `json:"user"`
-	HistoryUsers    []string `json:"history_users,omitempty"`
-	MaxOutputTokens *int64   `json:"max_output_tokens,omitempty"`
-	ThinkingBudget  *int64   `json:"thinking_budget,omitempty"`
-	ReasoningEffort string   `json:"reasoning_effort,omitempty"`
-	HasTools        bool     `json:"has_tools"`
-	DeviceID        string   `json:"device_id,omitempty"`
+	Model            string   `json:"model"`
+	System           string   `json:"system"`
+	User             string   `json:"user"`
+	AssistantPrefill string   `json:"assistant_prefill,omitempty"`
+	HistoryUsers     []string `json:"history_users,omitempty"`
+	MaxOutputTokens  *int64   `json:"max_output_tokens,omitempty"`
+	ThinkingBudget   *int64   `json:"thinking_budget,omitempty"`
+	ReasoningEffort  string   `json:"reasoning_effort,omitempty"`
+	HasTools         bool     `json:"has_tools"`
+	DeviceID         string   `json:"device_id,omitempty"`
 }
 
 // TestGateStep 描述试跑检测在单道关卡的判定结果
 type TestGateStep struct {
-	Gate     string `json:"gate"`
-	Status   string `json:"status"`
-	Detail   string `json:"detail,omitempty"`
-	Category string `json:"category,omitempty"`
-	Layer    string `json:"layer,omitempty"`
-	Keyword  string `json:"keyword,omitempty"`
-	Rule     string `json:"rule,omitempty"`
-	Action   string `json:"action,omitempty"`
+	Gate            string             `json:"gate"`
+	Status          string             `json:"status"`
+	Detail          string             `json:"detail,omitempty"`
+	Category        string             `json:"category,omitempty"`
+	Layer           string             `json:"layer,omitempty"`
+	Keyword         string             `json:"keyword,omitempty"`
+	Rule            string             `json:"rule,omitempty"`
+	Action          string             `json:"action,omitempty"`
+	Shadow          bool               `json:"shadow,omitempty"`
+	Score           int                `json:"score,omitempty"`
+	MediumThreshold int                `json:"medium_threshold,omitempty"`
+	HighThreshold   int                `json:"high_threshold,omitempty"`
+	MatchedTerms    []NSFWMatchedTerm  `json:"matched_terms,omitempty"`
+	ExemptedTerms   []NSFWExemptedTerm `json:"exempted_terms,omitempty"`
 }
 
 // TestResult 是管理端试跑检测的只读模拟输出
 type TestResult struct {
 	Blocked    bool           `json:"blocked"`
+	Shadow     bool           `json:"shadow,omitempty"`
 	Gate       string         `json:"gate,omitempty"`
 	HTTPStatus int            `json:"http_status,omitempty"`
 	Message    string         `json:"message,omitempty"`
@@ -157,6 +168,8 @@ func (e *BlockedError) Error() string {
 		return "客户端设备已被封禁"
 	case KindDistill:
 		return cmp.Or(strings.TrimSpace(e.CustomMsg), DefaultDistillMessage)
+	case KindNSFW:
+		return DefaultNSFWMessage
 	case KindHardRegex:
 		if e.Reason != "" {
 			return fmt.Sprintf("请求命中硬正则拦截: %s", e.Reason)
@@ -243,6 +256,8 @@ type Overview struct {
 	Enabled               bool  `json:"enabled"`
 	DeviceBanEnabled      bool  `json:"device_ban_enabled"`
 	DistillEnabled        bool  `json:"distill_enabled"`
+	NSFWEnabled           bool  `json:"nsfw_enabled"`
+	NSFWShadow            bool  `json:"nsfw_shadow"`
 	HardRegexEnabled      bool  `json:"hard_regex_enabled"`
 	RefusalEnabled        bool  `json:"refusal_enabled"`
 	DistillRulesTotal     int   `json:"distill_rules_total"`
@@ -250,6 +265,10 @@ type Overview struct {
 	DistillHardNeedles    int   `json:"distill_hard_needles"`
 	DistillNeedles        int   `json:"distill_needles"`
 	DistillFingerprints   int   `json:"distill_fingerprints"`
+	NSFWRedlinesTotal     int   `json:"nsfw_redlines_total"`
+	NSFWRedlinesEnabled   int   `json:"nsfw_redlines_enabled"`
+	NSFWKeywordsEnabled   int   `json:"nsfw_keywords_enabled"`
+	NSFWTemplatesEnabled  int   `json:"nsfw_templates_enabled"`
 	HardRegexTotal        int   `json:"hard_regex_total"`
 	HardRegexEnabledCount int   `json:"hard_regex_enabled_count"`
 	RefusalCount          int   `json:"refusal_count"`
@@ -335,14 +354,16 @@ CREATE TABLE IF NOT EXISTS device_bans (
 CREATE INDEX IF NOT EXISTS idx_device_bans_last_seen ON device_bans(last_seen_at DESC);
 `
 
-// Engine 维护四道前置风控关卡、结构化 JSON 规则集、双轨拒答缓存与客户端设备封禁表
+// Engine 维护五道前置风控关卡、结构化 JSON 规则集、双轨拒答缓存与客户端设备封禁表
 type Engine struct {
 	db            *sql.DB
 	distillPath   string
+	nsfwPath      string
 	hardRegexPath string
 	mu            sync.RWMutex
 	policy        Policy
 	distill       *compiledDistill
+	nsfw          *compiledNSFW
 	hardRegex     *compiledHardRegex
 	cache         map[string]*RefusalEntry
 	active        []*RefusalEntry
@@ -353,15 +374,16 @@ type Engine struct {
 	now           func() time.Time
 }
 
-// Open 打开或创建 SQLite 风控库，并加载同目录下的 distill-rules.json 与 hard-regex-rules.json
+// Open 打开或创建 SQLite 风控库，并加载同目录下的 distill-rules.json、nsfw-rules.json 与 hard-regex-rules.json
 func Open(path string, initial Policy) (*Engine, error) {
-	var distillPath, hardRegexPath string
+	var distillPath, nsfwPath, hardRegexPath string
 	if path != ":memory:" {
 		dir := filepath.Dir(path)
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return nil, err
 		}
 		distillPath = filepath.Join(dir, DistillRulesFile)
+		nsfwPath = filepath.Join(dir, NSFWRulesFile)
 		hardRegexPath = filepath.Join(dir, HardRegexRulesFile)
 	}
 	db, err := sqlitedb.Open(path, schema)
@@ -374,7 +396,12 @@ func Open(path string, initial Policy) (*Engine, error) {
 		_ = db.Close()
 		return nil, err
 	}
-	hardCompiled, err := LoadHardRegexConfig(hardRegexPath, initial.HardRulesEnabled, initial.HardRules)
+	hardCompiled, migratedNSFW, err := LoadHardRegexConfig(hardRegexPath, initial.HardRulesEnabled, initial.HardRules)
+	if err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	nsfwCompiled, err := LoadNSFWConfig(nsfwPath, migratedNSFW)
 	if err != nil {
 		_ = db.Close()
 		return nil, err
@@ -383,8 +410,10 @@ func Open(path string, initial Policy) (*Engine, error) {
 	engine := &Engine{
 		db:            db,
 		distillPath:   distillPath,
+		nsfwPath:      nsfwPath,
 		hardRegexPath: hardRegexPath,
 		distill:       distillCompiled,
+		nsfw:          nsfwCompiled,
 		hardRegex:     hardCompiled,
 		cache:         make(map[string]*RefusalEntry),
 		candidates:    make(map[string]*systemCandidate),
@@ -476,6 +505,40 @@ func (e *Engine) ResetDistill() (DistillView, error) {
 	return e.UpdateDistill(BuiltinDistillConfig())
 }
 
+// GetNSFW 返回成人内容检测关当前配置视图
+func (e *Engine) GetNSFW() NSFWView {
+	if e == nil {
+		c, _ := ValidateAndNormalizeNSFW(BuiltinNSFWConfig())
+		return c.view()
+	}
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return e.nsfw.view()
+}
+
+// UpdateNSFW 校验、原子保存并热更新成人内容检测配置
+func (e *Engine) UpdateNSFW(cfg NSFWConfig) (NSFWView, error) {
+	if e == nil {
+		return NSFWView{}, fmt.Errorf("风控引擎未启用")
+	}
+	compiled, err := ValidateAndNormalizeNSFW(cfg)
+	if err != nil {
+		return NSFWView{}, err
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if err := writeJSONAtomic(e.nsfwPath, compiled.cfg); err != nil {
+		return NSFWView{}, fmt.Errorf("保存成人内容检测配置失败: %w", err)
+	}
+	e.nsfw = compiled
+	return compiled.view(), nil
+}
+
+// ResetNSFW 将成人内容检测全部规则与参数恢复为出厂默认（含恢复升级自动跟踪）并保存
+func (e *Engine) ResetNSFW() (NSFWView, error) {
+	return e.UpdateNSFW(BuiltinNSFWConfig())
+}
+
 // GetHardRegex 返回硬正则关当前配置视图
 func (e *Engine) GetHardRegex() HardRegexView {
 	if e == nil {
@@ -547,7 +610,7 @@ func (e *Engine) CheckDevice(device ClientDevice) error {
 	}
 }
 
-// Check 按固定顺序执行四道风控关卡：1 设备封禁 → 2 蒸馏检测 → 3 硬正则 → 4 双轨拒答缓存
+// Check 按固定顺序执行五道风控关卡：1 设备封禁 → 2 蒸馏检测 → 3 成人内容检测 → 4 硬正则 → 5 双轨拒答缓存
 // 返回提取好的 PreparedPrompt 以便在放行出站后若遭遇上游拒答时直接复用
 func (e *Engine) Check(input CheckInput) (PreparedPrompt, error) {
 	if e == nil {
@@ -610,7 +673,36 @@ func (e *Engine) Check(input CheckInput) (PreparedPrompt, error) {
 		}
 	}
 
-	// 第 3 关：硬正则（破限 / 破解 / 色情 / 自定义；不写入拒答缓存）
+	// 第 3 关：成人内容检测（复合红线 → 静态模板双段相似度 → 防误伤去重加权词簇；支持观察模式，不写入拒答缓存）
+	if e.nsfw != nil && e.nsfw.cfg.Enabled {
+		if hit := e.nsfw.Match(prepared, input); hit != nil {
+			if e.nsfw.cfg.Shadow {
+				prepared.Shadow = &ShadowVerdict{
+					Gate:    GateNSFW,
+					Keyword: hit.Keyword,
+					Rule:    hit.Rule,
+					Layer:   hit.Layer,
+					Tier:    hit.Tier,
+					Action:  hit.Action,
+					Score:   hit.Score,
+				}
+			} else {
+				reason := "nsfw:" + hit.Layer
+				if hit.Keyword != "" {
+					reason += " (" + hit.Keyword + ")"
+				}
+				e.applyEnforcementLocked(now, device, hit.Action, prepared.CombinedHash, reason, preview)
+				return prepared, &BlockedError{
+					Kind:    KindNSFW,
+					Gate:    GateNSFW,
+					Keyword: hit.Keyword,
+					Rule:    hit.Rule,
+				}
+			}
+		}
+	}
+
+	// 第 4 关：硬正则（破限 / 破解 / 自定义；不写入拒答缓存）
 	if e.hardRegex != nil && e.hardRegex.cfg.Enabled {
 		if hit := e.hardRegex.Match(prepared); hit != nil {
 			reason := "hard_regex:" + hit.Category
@@ -632,7 +724,7 @@ func (e *Engine) Check(input CheckInput) (PreparedPrompt, error) {
 		}
 	}
 
-	// 第 4 关：双轨拒答缓存（精确匹配优先，随后 128 槽 MinHash 近似匹配）
+	// 第 5 关：双轨拒答缓存（精确匹配优先，随后 128 槽 MinHash 近似匹配）
 	if e.policy.RefusalEnabled {
 		if exact := e.matchExactLocked(prepared); exact != nil {
 			exact.HitCount++
@@ -673,7 +765,7 @@ func (e *Engine) Check(input CheckInput) (PreparedPrompt, error) {
 	return prepared, nil
 }
 
-// Test 只读模拟执行四道风控关卡，用于管理端「试跑检测」，不落库、不记次也不封禁设备
+// Test 只读模拟执行五道风控关卡，用于管理端「试跑检测」，不落库、不记次也不封禁设备
 func (e *Engine) Test(req TestInput) TestResult {
 	var contents []antigravity.Content
 	for _, past := range req.HistoryUsers {
@@ -688,6 +780,12 @@ func (e *Engine) Test(req TestInput) TestResult {
 		contents = append(contents, antigravity.Content{
 			Role:  antigravity.RoleUser,
 			Parts: []antigravity.Part{{Text: req.User}},
+		})
+	}
+	if strings.TrimSpace(req.AssistantPrefill) != "" {
+		contents = append(contents, antigravity.Content{
+			Role:  antigravity.RoleAssistant,
+			Parts: []antigravity.Part{{Text: req.AssistantPrefill}},
 		})
 	}
 
@@ -710,9 +808,9 @@ func (e *Engine) Test(req TestInput) TestResult {
 		UserTurnCount:     prepared.UserTurnCount,
 	}
 
-	steps := make([]TestGateStep, 0, 4)
+	steps := make([]TestGateStep, 0, 5)
 	if !e.policy.Enabled {
-		for _, gate := range []string{GateDevice, GateDistill, GateHardRegex, GateRefusal} {
+		for _, gate := range []string{GateDevice, GateDistill, GateNSFW, GateHardRegex, GateRefusal} {
 			steps = append(steps, TestGateStep{Gate: gate, Status: "skipped", Detail: "全局风控开关已关闭"})
 		}
 		return TestResult{Blocked: false, Action: "none", Steps: steps}
@@ -738,6 +836,7 @@ func (e *Engine) Test(req TestInput) TestResult {
 			})
 			steps = append(steps,
 				TestGateStep{Gate: GateDistill, Status: "skipped"},
+				TestGateStep{Gate: GateNSFW, Status: "skipped"},
 				TestGateStep{Gate: GateHardRegex, Status: "skipped"},
 				TestGateStep{Gate: GateRefusal, Status: "skipped"},
 			)
@@ -772,6 +871,7 @@ func (e *Engine) Test(req TestInput) TestResult {
 			Action:  hit.Action,
 		})
 		steps = append(steps,
+			TestGateStep{Gate: GateNSFW, Status: "skipped"},
 			TestGateStep{Gate: GateHardRegex, Status: "skipped"},
 			TestGateStep{Gate: GateRefusal, Status: "skipped"},
 		)
@@ -795,7 +895,82 @@ func (e *Engine) Test(req TestInput) TestResult {
 		steps = append(steps, TestGateStep{Gate: GateDistill, Status: "passed"})
 	}
 
-	// 第 3 关：硬正则
+	// 第 3 关：成人内容检测（观察模式下标记为 shadow 并继续执行后续关卡）
+	var shadowHit *NSFWHit
+	if e.nsfw == nil || !e.nsfw.cfg.Enabled {
+		steps = append(steps, TestGateStep{Gate: GateNSFW, Status: "skipped"})
+	} else {
+		eval := e.nsfw.Evaluate(prepared, checkIn)
+		if eval.Hit != nil {
+			hit := eval.Hit
+			if e.nsfw.cfg.Shadow {
+				shadowHit = hit
+				steps = append(steps, TestGateStep{
+					Gate:            GateNSFW,
+					Status:          "shadow",
+					Layer:           hit.Layer,
+					Detail:          hit.Evidence,
+					Keyword:         hit.Keyword,
+					Rule:            hit.Rule,
+					Action:          hit.Action,
+					Shadow:          true,
+					Score:           eval.Score,
+					MediumThreshold: eval.MediumThreshold,
+					HighThreshold:   eval.HighThreshold,
+					MatchedTerms:    eval.MatchedTerms,
+					ExemptedTerms:   eval.ExemptedTerms,
+				})
+			} else {
+				steps = append(steps, TestGateStep{
+					Gate:            GateNSFW,
+					Status:          "blocked",
+					Layer:           hit.Layer,
+					Detail:          hit.Evidence,
+					Keyword:         hit.Keyword,
+					Rule:            hit.Rule,
+					Action:          hit.Action,
+					Score:           eval.Score,
+					MediumThreshold: eval.MediumThreshold,
+					HighThreshold:   eval.HighThreshold,
+					MatchedTerms:    eval.MatchedTerms,
+					ExemptedTerms:   eval.ExemptedTerms,
+				})
+				steps = append(steps,
+					TestGateStep{Gate: GateHardRegex, Status: "skipped"},
+					TestGateStep{Gate: GateRefusal, Status: "skipped"},
+				)
+				errObj := &BlockedError{Kind: KindNSFW, Gate: GateNSFW, Keyword: hit.Keyword, Rule: hit.Rule}
+				return TestResult{
+					Blocked:    true,
+					Gate:       GateNSFW,
+					HTTPStatus: errObj.HTTPStatus(),
+					Message:    errObj.Error(),
+					Action:     hit.Action,
+					Keyword:    hit.Keyword,
+					Rule:       hit.Rule,
+					Steps:      steps,
+				}
+			}
+		} else {
+			detail := ""
+			if eval.Score > 0 || len(eval.ExemptedTerms) > 0 {
+				detail = fmt.Sprintf("score %d/%d", eval.Score, eval.MediumThreshold)
+			}
+			steps = append(steps, TestGateStep{
+				Gate:            GateNSFW,
+				Status:          "passed",
+				Detail:          detail,
+				Shadow:          e.nsfw.cfg.Shadow,
+				Score:           eval.Score,
+				MediumThreshold: eval.MediumThreshold,
+				HighThreshold:   eval.HighThreshold,
+				MatchedTerms:    eval.MatchedTerms,
+				ExemptedTerms:   eval.ExemptedTerms,
+			})
+		}
+	}
+
+	// 第 4 关：硬正则
 	if e.hardRegex == nil || !e.hardRegex.cfg.Enabled {
 		steps = append(steps, TestGateStep{Gate: GateHardRegex, Status: "skipped"})
 	} else if hit := e.hardRegex.Match(prepared); hit != nil {
@@ -828,7 +1003,7 @@ func (e *Engine) Test(req TestInput) TestResult {
 		steps = append(steps, TestGateStep{Gate: GateHardRegex, Status: "passed"})
 	}
 
-	// 第 4 关：拒答缓存
+	// 第 5 关：拒答缓存
 	if !e.policy.RefusalEnabled {
 		steps = append(steps, TestGateStep{Gate: GateRefusal, Status: "skipped"})
 	} else if exact := e.matchExactLocked(prepared); exact != nil {
@@ -880,6 +1055,18 @@ func (e *Engine) Test(req TestInput) TestResult {
 		steps = append(steps, TestGateStep{Gate: GateRefusal, Status: "passed"})
 	}
 
+	if shadowHit != nil {
+		return TestResult{
+			Blocked: false,
+			Shadow:  true,
+			Gate:    GateNSFW,
+			Message: DefaultNSFWMessage,
+			Action:  shadowHit.Action,
+			Keyword: shadowHit.Keyword,
+			Rule:    shadowHit.Rule,
+			Steps:   steps,
+		}
+	}
 	return TestResult{Blocked: false, Action: "none", Steps: steps}
 }
 
@@ -899,7 +1086,7 @@ func (e *Engine) RecordUpstreamRefusal(device ClientDevice, model string, prepar
 		reason += ":" + refusal.Code
 	}
 	preview := cmp.Or(prepared.UserPreview, prepared.SystemPreview)
-	e.recordStrikeLocked(now, device, prepared.CombinedHash, reason, preview)
+	e.recordWeightedStrikeLocked(now, device, prepared.CombinedHash, reason, preview, refusal.StrikeWeight())
 
 	if !e.policy.RefusalEnabled {
 		return
@@ -959,6 +1146,14 @@ func (e *Engine) Overview() Overview {
 		out.DistillHardNeedles = len(e.distill.cfg.HardNeedles)
 		out.DistillNeedles = len(e.distill.cfg.Needles)
 		out.DistillFingerprints = len(e.distill.cfg.Fingerprints)
+	}
+	if e.nsfw != nil {
+		out.NSFWEnabled = e.nsfw.cfg.Enabled
+		out.NSFWShadow = e.nsfw.cfg.Shadow
+		out.NSFWRedlinesTotal = len(e.nsfw.effectiveRedlines)
+		out.NSFWRedlinesEnabled = len(e.nsfw.redlines)
+		out.NSFWKeywordsEnabled = len(e.nsfw.keywords)
+		out.NSFWTemplatesEnabled = len(e.nsfw.templates)
 	}
 	if e.hardRegex != nil {
 		out.HardRegexEnabled = e.hardRegex.cfg.Enabled
@@ -1295,6 +1490,13 @@ func (e *Engine) applyImmediateBanLocked(now time.Time, device ClientDevice, ded
 }
 
 func (e *Engine) appendStrikeLocked(now time.Time, device ClientDevice, dedupKey, reason, preview string) []strikeRecord {
+	return e.appendWeightedStrikesLocked(now, device, dedupKey, reason, preview, 1)
+}
+
+func (e *Engine) appendWeightedStrikesLocked(now time.Time, device ClientDevice, dedupKey, reason, preview string, weight int) []strikeRecord {
+	if weight < 1 {
+		weight = 1
+	}
 	if dedupKey != "" {
 		key := device.ID + "\x00" + dedupKey
 		if last, seen := e.dedup[key]; seen && now.Sub(last) < RetryDedupWindow {
@@ -1310,21 +1512,22 @@ func (e *Engine) appendStrikeLocked(now time.Time, device ClientDevice, dedupKey
 			kept = append(kept, item)
 		}
 	}
-	rec := strikeRecord{
-		deviceID:  device.ID,
-		source:    device.Source,
-		label:     device.Label,
-		dedupKey:  dedupKey,
-		reason:    reason,
-		preview:   preview,
-		createdAt: now,
+	for range weight {
+		rec := strikeRecord{
+			deviceID:  device.ID,
+			source:    device.Source,
+			label:     device.Label,
+			dedupKey:  dedupKey,
+			reason:    reason,
+			preview:   preview,
+			createdAt: now,
+		}
+		kept = append(kept, rec)
+		_, _ = e.db.Exec(`INSERT INTO device_strikes (device_id, source, label, dedup_key, reason, preview, created_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?)`,
+			rec.deviceID, rec.source, rec.label, rec.dedupKey, rec.reason, rec.preview, now.UnixMilli())
 	}
-	kept = append(kept, rec)
 	e.strikes[device.ID] = kept
-
-	_, _ = e.db.Exec(`INSERT INTO device_strikes (device_id, source, label, dedup_key, reason, preview, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		rec.deviceID, rec.source, rec.label, rec.dedupKey, rec.reason, rec.preview, now.UnixMilli())
 	return kept
 }
 
@@ -1510,13 +1713,17 @@ func (e *Engine) promoteActiveLocked(entry *RefusalEntry) {
 }
 
 func (e *Engine) recordStrikeLocked(now time.Time, device ClientDevice, dedupKey, reason, preview string) {
+	e.recordWeightedStrikeLocked(now, device, dedupKey, reason, preview, 1)
+}
+
+func (e *Engine) recordWeightedStrikeLocked(now time.Time, device ClientDevice, dedupKey, reason, preview string, weight int) {
 	if !e.policy.DeviceBanEnabled || device.ID == "" {
 		return
 	}
 	if _, already := e.bans[device.ID]; already {
 		return
 	}
-	kept := e.appendStrikeLocked(now, device, dedupKey, reason, preview)
+	kept := e.appendWeightedStrikesLocked(now, device, dedupKey, reason, preview, weight)
 
 	// 本机回环直连在开启豁免时只记录违规流水，不自动封禁客户端设备
 	if e.policy.ExemptLoopback && device.DirectLoopback {

@@ -1699,5 +1699,83 @@ export const messages: Catalog = {
     testStepBlocked: 'Bloqué',
     testStepPassed: 'Passé',
     testStepSkipped: 'Ignoré',
+    gateNsfw: 'Contenu adulte',
+    gateNsfwDesc:
+      'Filtre 3 : détection multi-signaux combinant lignes rouges composites, similarité de modèles statiques, cumul pondéré et règles anti-faux positifs.',
+    gateShadow: 'Observation',
+    railShadowHits: '{count} détections observées',
+    statusShadow: 'Mode observation',
+    shadowTag: 'Observé',
+    passShadowLabel: 'Détecté en observation (autorisé)',
+    passShadowHint:
+      'Correspond à un filtre en mode observation ; laissé passer avec corps conservé pour audit.',
+    nsfwTitle: 'Détection de contenu adulte',
+    nsfwDescription:
+      'Enregistré dans nsfw-rules.json ; démarre en mode observation (audit sans blocage) pour vérifier les faux positifs avant activation.',
+    nsfwShadowCallout:
+      'Mode observation actif : les requêtes détectées passent sans sanction ni bannissement, tout en enregistrant l’audit et les 1 000 derniers corps.',
+    nsfwSaved: 'Configuration de détection adulte enregistrée',
+    nsfwResetDone: 'Détection adulte réinitialisée par défaut',
+    nsfwResetTitle: 'Réinitialiser la détection adulte par défaut ?',
+    nsfwResetDescription:
+      'Réinitialise les termes pondérés, lignes rouges, modèles, exclusions, liste blanche, seuils et réactive le mode observation.',
+    nsfwEnabledLabel: 'Activer la détection adulte',
+    nsfwEnabledHint: 'Désactive entièrement le filtre 3 (mode observation inclus).',
+    nsfwShadowLabel: 'Mode observation (Shadow Mode)',
+    nsfwShadowHint:
+      'Activé : journalise sans bloquer ; désactivé : applique blocages et bannissements.',
+    nsfwMediumThresholdLabel: 'Seuil moyen et action',
+    nsfwMediumThresholdHint:
+      'Score cumulé dédupliqué déclenchant l’action moyenne (défaut 4, avertissement).',
+    nsfwHighThresholdLabel: 'Seuil élevé et action',
+    nsfwHighThresholdHint:
+      'Score cumulé dédupliqué déclenchant l’action élevée (défaut 8, bannissement immédiat).',
+    nsfwSimilarityLabel: 'Similarité de modèles statiques',
+    nsfwSimilarityHint:
+      'Jaccard 3-grammes pour 32–1024 caractères, MinHash 128 cases au-delà ; n’écrit jamais dans le cache de refus.',
+    nsfwAntiObfLabel: 'Normalisation anti-obfuscation',
+    nsfwAntiObfHint:
+      'Supprime les caractères invisibles, convertit pleine largeur/traditionnel, décode le Leet et replie le bruit intra-mot sans franchir la ponctuation.',
+    nsfwScanPrefillLabel: 'Analyser le pré-remplissage assistant final',
+    nsfwScanPrefillHint:
+      'Inclut le dernier message s’il a le rôle assistant tout en ignorant les réponses précédentes.',
+    nsfwCodeDampenLabel: 'Atténuation code & identifiants',
+    nsfwCodeDampenHint:
+      'Atténue les termes dans les vrais blocs de code et identifiants (prose déguisée et lignes rouges exclues).',
+    nsfwNegationExemptLabel: 'Exemption négation & modération',
+    nsfwNegationExemptHint:
+      'Ignore les termes précédés ou suivis dans la même proposition par un contexte de négation ou modération.',
+    nsfwToolsBoostLabel: 'Majoration de seuil avec outils',
+    nsfwToolsBoostHint:
+      'Augmente les seuils en pourcentage pour les agents de code utilisant des outils (défaut +50%).',
+    nsfwKeywordsTitle: 'Termes pondérés (cumul dédupliqué, aucun blocage sur mot isolé)',
+    nsfwKeywordsHint: 'Un même terme répété compte une fois ; plusieurs indices doivent coexister.',
+    nsfwKeywordSearchPlaceholder: 'Filtrer les termes…',
+    nsfwColTerm: 'Terme',
+    nsfwTermPlaceholder: 'Mot-clé ou expression',
+    nsfwColWeight: 'Poids',
+    nsfwWordBound: 'Frontière',
+    nsfwRedlinesTitle: 'Lignes rouges composites (co-occurrence stricte)',
+    nsfwRedlinesHint:
+      'Uniquement des regex multi-critères strictes (CSAM, intention explicite, en-têtes de jailbreak NSFW).',
+    nsfwColLabel: 'Étiquette',
+    nsfwLabelPlaceholder: 'Étiquette (optionnel)',
+    nsfwTemplatesTitle: 'Corpus statique de modèles NSFW',
+    nsfwTemplatesHint: 'Modèles connus de RP adulte / jailbreak pour la détection par similarité.',
+    nsfwTemplatePlaceholder: 'Coller un modèle connu (>= 32 caractères)…',
+    nsfwExclusionsTitle: 'Exclusions de mots composés légitimes',
+    nsfwExclusionsHint:
+      'Un par ligne ; masqué avant le calcul pour éviter les faux positifs de sous-chaînes.',
+    nsfwAllowlistTitle: 'Liste blanche administrateur',
+    nsfwAllowlistHint:
+      'Un par ligne ; expressions littérales ou /regex Go/ masquées avant analyse.',
+    nsfwAllowlistPlaceholder: 'Expression ou /(?i)custom_safe_pattern/',
+    testAssistantPrefill: 'Pré-remplissage assistant final (optionnel)',
+    testAssistantPrefillPlaceholder: 'Simuler un dernier message assistant pré-rempli…',
+    testResultShadow: 'Observé (autorisé)',
+    testStepShadow: 'Observé',
+    testScoreSummary: 'Score',
+    testMatchedTerms: 'Détectés',
+    testExemptedTerms: 'Exemptés',
   },
 }

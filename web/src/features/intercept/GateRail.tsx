@@ -14,7 +14,7 @@ import {
 import { formatNumber } from '@/lib/format'
 import { fill, useI18n, useMessages } from '@/lib/i18n'
 
-export type GateState = 'on' | 'off' | 'loading'
+export type GateState = 'on' | 'shadow' | 'off' | 'loading'
 
 function GateCell({
   view,
@@ -84,8 +84,14 @@ function GateCell({
           <span className="truncate">{name}</span>
         </span>
         {state && (
-          <Badge tone={state === 'on' ? 'success' : 'neutral'}>
-            {state === 'on' ? m.gateOn : state === 'off' ? m.gateOff : '…'}
+          <Badge tone={state === 'on' ? 'success' : state === 'shadow' ? 'warning' : 'neutral'}>
+            {state === 'on'
+              ? m.gateOn
+              : state === 'shadow'
+                ? m.gateShadow
+                : state === 'off'
+                  ? m.gateOff
+                  : '…'}
           </Badge>
         )}
       </span>
@@ -98,7 +104,7 @@ function GateCell({
   )
 }
 
-// GateRail 是 6 列横向漏斗条：入站总量 → 1 设备封禁 → 2 蒸馏检测 → 3 硬正则 → 4 拒答缓存 → 放行出站
+// GateRail 是 7 列横向漏斗条：入站总量 → 1 设备封禁 → 2 蒸馏检测 → 3 成人内容检测 → 4 硬正则 → 5 拒答缓存 → 放行出站
 export function GateRail({
   stats,
   states,
@@ -116,11 +122,13 @@ export function GateRail({
   const stageNames: Record<StageId, string> = {
     device: m.gateDevice,
     distill: m.gateDistill,
+    nsfw: m.gateNsfw,
     'hard-regex': m.gateHardRegex,
     refusal: m.gateRefusal,
   }
 
   const blocks = stats?.blocks ?? []
+  const shadows = stats?.shadows ?? []
   const total = stats ? stats.total : null
   const blocked = stats ? stats.blocked : null
   const passed = stats ? stats.passed : null
@@ -130,7 +138,7 @@ export function GateRail({
     <div
       role="tablist"
       aria-label={m.railLabel}
-      className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-card-border bg-border shadow-card sm:grid-cols-3 lg:grid-cols-6"
+      className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-card-border bg-border shadow-card sm:grid-cols-3 lg:grid-cols-7"
     >
       <GateCell
         view="all"
@@ -152,6 +160,9 @@ export function GateRail({
         const count = blocks
           .filter((row) => row.by === stageId)
           .reduce((sum, row) => sum + row.count, 0)
+        const shadowCount = shadows
+          .filter((row) => row.by === stageId)
+          .reduce((sum, row) => sum + row.count, 0)
         return (
           <GateCell
             key={stageId}
@@ -166,6 +177,13 @@ export function GateRail({
               stats
                 ? fill(m.railGateFoot, { share: formatShare(count, stats.total) })
                 : m.loadingShort
+            }
+            alert={
+              shadowCount > 0 ? (
+                <span className="w-fit rounded-sm bg-warning-soft px-2 py-1 text-xs font-medium text-warning-text tabular-nums">
+                  {fill(m.railShadowHits, { count: formatNumber(shadowCount, locale) })}
+                </span>
+              ) : undefined
             }
           />
         )

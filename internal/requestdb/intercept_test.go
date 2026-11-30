@@ -60,6 +60,18 @@ func TestInterceptStatsAndFeedWithLegacyFallback(t *testing.T) {
 		},
 		{
 			Row: Row{
+				ID:        "r_nsfw_shadow",
+				Time:      now.Add(-45 * time.Second),
+				Protocol:  "openai-chat",
+				Path:      "/v1/chat/completions",
+				Model:     "gemini-4-neon",
+				Status:    http.StatusOK,
+				State:     StateCompleted,
+				Intercept: EncodeInterceptVerdict(InterceptVerdict{Kind: "shadow", By: "nsfw", Keyword: "性交+3, 抽插+3 (6分)", Rule: "score:6/4:性交"}),
+			},
+		},
+		{
+			Row: Row{
 				ID:        "r_upstream_refusal",
 				Time:      now.Add(-30 * time.Second),
 				Protocol:  "anthropic",
@@ -90,8 +102,11 @@ func TestInterceptStatsAndFeedWithLegacyFallback(t *testing.T) {
 	if err != nil {
 		t.Fatalf("InterceptStats failed: %v", err)
 	}
-	if stats.Total != 4 || stats.Blocked != 2 || stats.Passed != 2 || stats.UpstreamRefusals != 1 {
+	if stats.Total != 5 || stats.Blocked != 2 || stats.Passed != 3 || stats.ShadowHits != 1 || stats.UpstreamRefusals != 1 {
 		t.Fatalf("unexpected stats: %+v", stats)
+	}
+	if len(stats.Shadows) != 1 || stats.Shadows[0].By != "nsfw" || stats.Shadows[0].Count != 1 {
+		t.Fatalf("expected 1 shadow hit row for nsfw, got: %+v", stats.Shadows)
 	}
 	if len(stats.Blocks) != 2 {
 		t.Fatalf("expected 2 block buckets (distill + legacy hard-regex), got: %+v", stats.Blocks)
@@ -104,6 +119,10 @@ func TestInterceptStatsAndFeedWithLegacyFallback(t *testing.T) {
 	hardOnly, _, err := store.InterceptFeed(ctx, now.Add(-time.Hour), "hard-regex", 50)
 	if err != nil || len(hardOnly) != 1 || hardOnly[0].ID != "r_legacy_hard" {
 		t.Fatalf("expected legacy hard_rule row in hard-regex feed, got: %+v err=%v", hardOnly, err)
+	}
+	nsfwRows, _, err := store.InterceptFeed(ctx, now.Add(-time.Hour), "nsfw", 50)
+	if err != nil || len(nsfwRows) != 1 || nsfwRows[0].ID != "r_nsfw_shadow" || !IsShadowVerdict(nsfwRows[0].Intercept) {
+		t.Fatalf("expected nsfw feed to include shadow row, got: %+v err=%v", nsfwRows, err)
 	}
 	upstreamRows, _, err := store.InterceptFeed(ctx, now.Add(-time.Hour), "upstream", 50)
 	if err != nil || len(upstreamRows) != 1 || upstreamRows[0].ID != "r_upstream_refusal" {

@@ -16,6 +16,7 @@ import { GateRail, type GateState } from '@/features/intercept/GateRail'
 import { HardRegexSettings } from '@/features/intercept/HardRegexSettings'
 import { HitTable } from '@/features/intercept/HitTable'
 import { InterceptFeed } from '@/features/intercept/InterceptFeed'
+import { NsfwSettings } from '@/features/intercept/NsfwSettings'
 import {
   interceptKey,
   useInterceptFeed,
@@ -45,6 +46,7 @@ function PassReasonsList({ rows, total }: { rows: InterceptPassRow[]; total: num
 
   const meta: Record<string, { label: string; hint: string; warning?: boolean }> = {
     clean: { label: m.passCleanLabel, hint: m.passCleanHint },
+    shadow: { label: m.passShadowLabel, hint: m.passShadowHint, warning: true },
     unchecked: { label: m.passUncheckedLabel, hint: m.passUncheckedHint },
     upstream_refusal: {
       label: m.passUpstreamRefusalLabel,
@@ -199,6 +201,13 @@ export function InterceptPage() {
   const states: Record<StageId, GateState> = {
     device: !ov && !settings.data ? 'loading' : globalEnabled && deviceBanEnabled ? 'on' : 'off',
     distill: !ov ? 'loading' : globalEnabled && ov.distill_enabled ? 'on' : 'off',
+    nsfw: !ov
+      ? 'loading'
+      : !globalEnabled || !ov.nsfw_enabled
+        ? 'off'
+        : ov.nsfw_shadow
+          ? 'shadow'
+          : 'on',
     'hard-regex': !ov ? 'loading' : globalEnabled && ov.hard_regex_enabled ? 'on' : 'off',
     refusal: !ov ? 'loading' : globalEnabled && ov.refusal_enabled ? 'on' : 'off',
   }
@@ -206,13 +215,23 @@ export function InterceptPage() {
   const stageMeta: Record<StageId, { name: string; does: string }> = {
     device: { name: m.gateDevice, does: m.gateDeviceDesc },
     distill: { name: m.gateDistill, does: m.gateDistillDesc },
+    nsfw: { name: m.gateNsfw, does: m.gateNsfwDesc },
     'hard-regex': { name: m.gateHardRegex, does: m.gateHardRegexDesc },
     refusal: { name: m.gateRefusal, does: m.gateRefusalDesc },
   }
 
   const stage: StageId | null = STAGES.includes(view as StageId) ? (view as StageId) : null
   const blocks = stats.data?.blocks ?? []
-  const filteredBlocks = stage ? blocks.filter((row) => row.by === stage) : blocks
+  const shadows = stats.data?.shadows ?? []
+  const filteredBlocks =
+    stage === 'nsfw'
+      ? [
+          ...blocks.filter((row) => row.by === 'nsfw'),
+          ...shadows.filter((row) => row.by === 'nsfw'),
+        ]
+      : stage
+        ? blocks.filter((row) => row.by === stage)
+        : blocks
   const feedRows = feed.data?.rows ?? []
 
   return (
@@ -288,8 +307,20 @@ export function InterceptPage() {
         {stage && (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
             <h2 className="text-lg font-semibold text-foreground">{stageMeta[stage].name}</h2>
-            <Badge tone={states[stage] === 'on' ? 'success' : 'neutral'}>
-              {states[stage] === 'on' ? m.statusEnabled : m.statusDisabled}
+            <Badge
+              tone={
+                states[stage] === 'on'
+                  ? 'success'
+                  : states[stage] === 'shadow'
+                    ? 'warning'
+                    : 'neutral'
+              }
+            >
+              {states[stage] === 'on'
+                ? m.statusEnabled
+                : states[stage] === 'shadow'
+                  ? m.statusShadow
+                  : m.statusDisabled}
             </Badge>
             {stage === 'device' && (
               <SettingTogglePill
@@ -380,7 +411,10 @@ export function InterceptPage() {
                           </Button>
                         )
                       }
-                      if ((stage === 'hard-regex' || stage === 'distill') && row.rule) {
+                      if (
+                        (stage === 'hard-regex' || stage === 'distill' || stage === 'nsfw') &&
+                        row.rule
+                      ) {
                         return (
                           <Button
                             size="sm"
@@ -437,6 +471,8 @@ export function InterceptPage() {
               <DeviceGateSettings onDirtyChange={onDirtyChange} />
             ) : stage === 'distill' ? (
               <DistillSettings focusRule={focusRule} onDirtyChange={onDirtyChange} />
+            ) : stage === 'nsfw' ? (
+              <NsfwSettings focusRule={focusRule} onDirtyChange={onDirtyChange} />
             ) : stage === 'hard-regex' ? (
               <HardRegexSettings focusRule={focusRule} onDirtyChange={onDirtyChange} />
             ) : (

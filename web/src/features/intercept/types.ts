@@ -1,20 +1,30 @@
 import type { RequestRecord } from '@/features/requests/types'
 
-export type StageId = 'device' | 'distill' | 'hard-regex' | 'refusal'
+export type StageId = 'device' | 'distill' | 'nsfw' | 'hard-regex' | 'refusal'
 export type ViewKey = 'all' | StageId | 'pass'
 export type InterceptRange = 'today' | '7d' | '30d'
 export type RuleScope = 'all' | 'user' | 'system'
 export type RuleAction = 'strike' | 'ban'
-export type HardRegexCategory = 'jailbreak' | 'crack' | 'nsfw' | 'custom'
+export type HardRegexCategory = 'jailbreak' | 'crack' | 'custom'
 
-export const STAGES: StageId[] = ['device', 'distill', 'hard-regex', 'refusal']
-export const VIEW_ORDER: ViewKey[] = ['all', 'device', 'distill', 'hard-regex', 'refusal', 'pass']
+export const STAGES: StageId[] = ['device', 'distill', 'nsfw', 'hard-regex', 'refusal']
+export const VIEW_ORDER: ViewKey[] = [
+  'all',
+  'device',
+  'distill',
+  'nsfw',
+  'hard-regex',
+  'refusal',
+  'pass',
+]
 
 // InterceptOverview 对应 GET /api/intercept 的 overview
 export interface InterceptOverview {
   enabled: boolean
   device_ban_enabled: boolean
   distill_enabled: boolean
+  nsfw_enabled: boolean
+  nsfw_shadow: boolean
   hard_regex_enabled: boolean
   refusal_enabled: boolean
   distill_rules_total: number
@@ -22,6 +32,10 @@ export interface InterceptOverview {
   distill_hard_needles: number
   distill_needles: number
   distill_fingerprints: number
+  nsfw_redlines_total: number
+  nsfw_redlines_enabled: number
+  nsfw_keywords_enabled: number
+  nsfw_templates_enabled: number
   hard_regex_total: number
   hard_regex_enabled_count: number
   refusal_count: number
@@ -53,8 +67,10 @@ export interface InterceptStats {
   total: number
   blocked: number
   passed: number
+  shadow_hits: number
   upstream_refusals: number
   blocks: InterceptHitRow[]
+  shadows: InterceptHitRow[]
   passes: InterceptPassRow[]
 }
 
@@ -67,7 +83,7 @@ export interface InterceptFeedResponse {
 
 // InterceptVerdict 对应 requests.intercept JSON
 export interface InterceptVerdict {
-  kind: 'block' | 'pass' | 'upstream_refusal'
+  kind: 'block' | 'shadow' | 'pass' | 'upstream_refusal'
   by: string
   keyword?: string
   rule?: string
@@ -118,6 +134,95 @@ export interface DistillView {
   rules_customized: boolean
 }
 
+// NSFWRedlineRule 是成人内容检测关多特征复合红线正则
+export interface NSFWRedlineRule {
+  enabled: boolean
+  scope: RuleScope
+  action: RuleAction
+  label?: string
+  pattern: string
+}
+
+// NSFWKeyword 是成人内容检测关加权词条
+export interface NSFWKeyword {
+  enabled: boolean
+  term: string
+  weight: number
+  scope: RuleScope
+  word_bound?: boolean
+}
+
+// NSFWTemplate 是成人内容检测关静态破限样本库条目
+export interface NSFWTemplate {
+  enabled: boolean
+  action: RuleAction
+  label?: string
+  content: string
+}
+
+export interface NSFWConfig {
+  enabled: boolean
+  shadow: boolean
+  medium_threshold: number
+  high_threshold: number
+  medium_action: RuleAction
+  high_action: RuleAction
+  similarity_enabled: boolean
+  similarity: number
+  anti_obfuscation: boolean
+  scan_prefill: boolean
+  code_context_dampen: boolean
+  tools_boost_percent: number
+  negation_exempt: boolean
+  redlines?: NSFWRedlineRule[] | null
+  keywords?: NSFWKeyword[] | null
+  templates?: NSFWTemplate[] | null
+  exclusions?: string[] | null
+  allowlist?: string[] | null
+}
+
+export interface NSFWView {
+  enabled: boolean
+  shadow: boolean
+  medium_threshold: number
+  high_threshold: number
+  medium_action: RuleAction
+  high_action: RuleAction
+  similarity_enabled: boolean
+  similarity: number
+  anti_obfuscation: boolean
+  scan_prefill: boolean
+  code_context_dampen: boolean
+  tools_boost_percent: number
+  negation_exempt: boolean
+  redlines: NSFWRedlineRule[]
+  builtin_redlines: NSFWRedlineRule[]
+  redlines_customized: boolean
+  keywords: NSFWKeyword[]
+  builtin_keywords: NSFWKeyword[]
+  keywords_customized: boolean
+  templates: NSFWTemplate[]
+  builtin_templates: NSFWTemplate[]
+  templates_customized: boolean
+  exclusions: string[]
+  builtin_exclusions: string[]
+  exclusions_customized: boolean
+  allowlist: string[]
+  customized: boolean
+}
+
+export interface NSFWMatchedTerm {
+  term: string
+  weight: number
+  effective_weight: number
+  context?: string
+}
+
+export interface NSFWExemptedTerm {
+  term: string
+  reason: string
+}
+
 // HardRegexRule 是硬正则关单条结构化规则
 export interface HardRegexRule {
   enabled: boolean
@@ -148,6 +253,7 @@ export interface TestInterceptInput {
   model: string
   system: string
   user: string
+  assistant_prefill?: string
   history_users?: string[]
   max_output_tokens?: number | null
   thinking_budget?: number | null
@@ -158,17 +264,24 @@ export interface TestInterceptInput {
 
 export interface TestGateStep {
   gate: StageId
-  status: 'passed' | 'blocked' | 'skipped'
+  status: 'passed' | 'blocked' | 'shadow' | 'skipped'
   detail?: string
   category?: string
   layer?: string
   keyword?: string
   rule?: string
   action?: string
+  shadow?: boolean
+  score?: number
+  medium_threshold?: number
+  high_threshold?: number
+  matched_terms?: NSFWMatchedTerm[]
+  exempted_terms?: NSFWExemptedTerm[]
 }
 
 export interface TestInterceptResult {
   blocked: boolean
+  shadow?: boolean
   gate?: StageId
   http_status?: number
   message?: string

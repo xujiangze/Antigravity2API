@@ -186,7 +186,14 @@ func (s *Service) Generate(ctx context.Context, request antigravity.GenerateRequ
 		return nil, err
 	}
 	trace := requestdb.TraceFrom(ctx)
-	if s.intercept != nil && s.intercept.Enabled() {
+	if prepared.Shadow != nil {
+		trace.SetIntercept(requestdb.InterceptVerdict{
+			Kind:    "shadow",
+			By:      prepared.Shadow.Gate,
+			Keyword: prepared.Shadow.Keyword,
+			Rule:    prepared.Shadow.Rule,
+		})
+	} else if s.intercept != nil && s.intercept.Enabled() {
 		trace.SetIntercept(requestdb.InterceptVerdict{Kind: "pass", By: "clean"})
 	} else {
 		trace.SetIntercept(requestdb.InterceptVerdict{Kind: "pass", By: "unchecked"})

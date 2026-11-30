@@ -156,6 +156,28 @@ func TestInterceptAdminEndpoints(t *testing.T) {
 		t.Fatalf("POST /api/intercept/distill/reset status=%d body=%s", rec.Code, rec.Body.String())
 	}
 
+	// 3b. GET / PUT / POST reset /api/intercept/nsfw
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/intercept/nsfw", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/intercept/nsfw status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var nsfwView intercept.NSFWView
+	if err := json.Unmarshal(rec.Body.Bytes(), &nsfwView); err != nil || !nsfwView.Enabled || !nsfwView.Shadow {
+		t.Fatalf("expected default NSFW enabled=true shadow=true, got %+v err=%v", nsfwView, err)
+	}
+	nsfwPatch := bytes.NewBufferString(`{"enabled":true,"shadow":false,"medium_threshold":4,"high_threshold":8,"medium_action":"strike","high_action":"ban","similarity_enabled":true,"similarity":85,"anti_obfuscation":true,"scan_prefill":true,"code_context_dampen":true,"tools_boost_percent":50,"negation_exempt":true}`)
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodPut, "/api/intercept/nsfw", nsfwPatch))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PUT /api/intercept/nsfw status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/intercept/nsfw/reset", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST /api/intercept/nsfw/reset status=%d body=%s", rec.Code, rec.Body.String())
+	}
+
 	// 4. GET / PUT / POST reset /api/intercept/hard-regex
 	rec = httptest.NewRecorder()
 	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/intercept/hard-regex", nil))
@@ -256,13 +278,20 @@ func TestBlockedErrorTraceAndEnglishTranslation(t *testing.T) {
 	samples := []*intercept.BlockedError{
 		{Kind: intercept.KindDeviceBanned, Gate: intercept.GateDevice, Reason: "hard_regex:jailbreak"},
 		{Kind: intercept.KindDistill, Gate: intercept.GateDistill},
+		{Kind: intercept.KindNSFW, Gate: intercept.GateNSFW, Keyword: "性交+3, 抽插+3 (6分)"},
 		{Kind: intercept.KindHardRegex, Gate: intercept.GateHardRegex, Reason: "jailbreak: jailbreak mode"},
 		{Kind: intercept.KindRefusalExact, Gate: intercept.GateRefusal, Track: intercept.TrackUser},
 		{Kind: intercept.KindRefusalExact, Gate: intercept.GateRefusal, Track: intercept.TrackSystem},
 		{Kind: intercept.KindRefusalSimilar, Gate: intercept.GateRefusal, Track: intercept.TrackUser, Similarity: 93},
 		{Kind: intercept.KindRefusalSimilar, Gate: intercept.GateRefusal, Track: intercept.TrackSystem, Similarity: 91},
 	}
-	for _, msg := range []string{"已清空客户端设备封禁 | 数量=3", "清空客户端设备封禁失败: disk full"} {
+	for _, msg := range []string{
+		"已清空客户端设备封禁 | 数量=3",
+		"清空客户端设备封禁失败: disk full",
+		"已恢复成人内容检测出厂默认配置",
+		"已更新成人内容检测配置 | 开启=true | 观察=true | 词条=120",
+		"请求命中成人内容风控限制",
+	} {
 		for _, locale := range []string{"en", "de", "fr", "ja", "ko", "zh-TW"} {
 			got := i18n.Translate(locale, msg)
 			if got == msg {

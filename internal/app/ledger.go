@@ -266,7 +266,7 @@ func (s *server) recordPublic(next http.Handler) http.Handler {
 			cause = context.Cause(ctx)
 		}
 		entry := trace.Finish(time.Now(), status, cause, errorMessage(writer.data, status), capture)
-		if capture || entry.Row.ErrorPhase == "intercept" || requestdb.IsUpstreamRefusalVerdict(entry.Row.Intercept) {
+		if capture || entry.Row.ErrorPhase == "intercept" || requestdb.IsUpstreamRefusalVerdict(entry.Row.Intercept) || requestdb.IsShadowVerdict(entry.Row.Intercept) {
 			entry.Body = &requestdb.Body{
 				Request: string(request.data), RequestSize: request.size,
 				Response: string(writer.data), ResponseSize: writer.size,

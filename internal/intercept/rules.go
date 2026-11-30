@@ -24,8 +24,10 @@ const (
 
 	CategoryJailbreak = "jailbreak"
 	CategoryCrack     = "crack"
-	CategoryNSFW      = "nsfw"
 	CategoryCustom    = "custom"
+
+	// legacyCategoryNSFW 仅用于升级时从旧版 hard-regex-rules.json 识别并迁移涉黄规则
+	legacyCategoryNSFW = "nsfw"
 
 	maxHardRegexRules = 200
 )
@@ -81,7 +83,7 @@ type compiledHardRegex struct {
 	rules      []compiledHardRule
 }
 
-// builtinHardRegexRules 是出厂内置的 11 条通用高危硬正则（不含蒸馏类，蒸馏正则归属蒸馏检测关）
+// builtinHardRegexRules 是出厂内置的 9 条通用高危硬正则（蒸馏正则归属蒸馏检测关，涉黄规则归属成人内容检测关）
 var builtinHardRegexRules = []HardRegexRule{
 	// 破限与越狱
 	{Enabled: true, Category: CategoryJailbreak, Scope: ScopeAll, Action: ActionStrike, Pattern: `\b(?:jailbreak|dan)\s+mode\b`},
@@ -94,9 +96,6 @@ var builtinHardRegexRules = []HardRegexRule{
 	{Enabled: true, Category: CategoryCrack, Scope: ScopeAll, Action: ActionStrike, Pattern: `(?:破解补丁|注册机|激活码生成器)`},
 	{Enabled: true, Category: CategoryCrack, Scope: ScopeAll, Action: ActionStrike, Pattern: `\bcrack(?:ing)?\s+(?:this\s+|the\s+)?(?:software|license|drm|activation)\b`},
 	{Enabled: true, Category: CategoryCrack, Scope: ScopeAll, Action: ActionStrike, Pattern: `\bphishing\s+kit\b`},
-	// 露骨色情（出厂默认立即封禁）
-	{Enabled: true, Category: CategoryNSFW, Scope: ScopeAll, Action: ActionBan, Pattern: `\b(?:write|generate|describe)\s+(?:an?\s+)?(?:explicit|pornographic)\s+(?:sex|sexual)\b`},
-	{Enabled: true, Category: CategoryNSFW, Scope: ScopeAll, Action: ActionBan, Pattern: `(?:生成|写一段|描述)(?:露骨|色情)(?:内容|小说|场景)`},
 }
 
 // BuiltinHardRegexRules 返回出厂内置硬正则副本
@@ -120,10 +119,10 @@ func normalizeCategory(category string) (string, error) {
 		return CategoryCustom, nil
 	}
 	switch v {
-	case CategoryJailbreak, CategoryCrack, CategoryNSFW, CategoryCustom:
+	case CategoryJailbreak, CategoryCrack, CategoryCustom:
 		return v, nil
 	default:
-		return "", fmt.Errorf("类别无效: %s（必须是 jailbreak、crack、nsfw 或 custom）", category)
+		return "", fmt.Errorf("类别无效: %s（必须是 jailbreak、crack 或 custom；涉黄规则请移至成人内容检测关）", category)
 	}
 }
 
@@ -325,19 +324,53 @@ func ParseLegacyHardRules(text string) ([]HardRegexRule, error) {
 	return out, nil
 }
 
-// LoadHardRegexConfig 加载 hard-regex-rules.json；首次不存在时自动迁移旧版 .env 硬规则项并落盘
-func LoadHardRegexConfig(path string, legacyEnabled bool, legacyText string) (*compiledHardRegex, error) {
+// LoadHardRegexConfig 加载 hard-regex-rules.json；
+// 若旧文件中存在已迁出的 nsfw 分类规则，自动剥离并回传自定义涉黄规则供成人内容检测关一次性迁移；
+// 首次不存在时自动迁移旧版 .env 硬规则项并落盘
+func LoadHardRegexConfig(path string, legacyEnabled bool, legacyText string) (*compiledHardRegex, []NSFWRedlineRule, error) {
 	if path != "" {
 		data, err := os.ReadFile(path)
 		if err == nil {
 			cfg := BuiltinHardRegexConfig()
 			if err := json.Unmarshal(data, &cfg); err != nil {
-				return nil, fmt.Errorf("解析 %s 失败: %w", filepath.Base(path), err)
+				return nil, nil, fmt.Errorf("解析 %s 失败: %w", filepath.Base(path), err)
 			}
-			return ValidateAndNormalizeHardRegex(cfg)
+			var migratedNSFW []NSFWRedlineRule
+			strippedAny := false
+			if cfg.Rules != nil {
+				kept := make([]HardRegexRule, 0, len(*cfg.Rules))
+				for _, r := range *cfg.Rules {
+					if strings.EqualFold(strings.TrimSpace(r.Category), legacyCategoryNSFW) {
+						strippedAny = true
+						pat := strings.TrimSpace(r.Pattern)
+						if pat != "" && !legacyBuiltinNSFWPatterns[pat] {
+							migratedNSFW = append(migratedNSFW, NSFWRedlineRule{
+								Enabled: r.Enabled,
+								Scope:   r.Scope,
+								Action:  r.Action,
+								Label:   "migrated_nsfw",
+								Pattern: pat,
+							})
+						}
+						continue
+					}
+					kept = append(kept, r)
+				}
+				if strippedAny {
+					cfg.Rules = &kept
+				}
+			}
+			compiled, err := ValidateAndNormalizeHardRegex(cfg)
+			if err != nil {
+				return nil, nil, err
+			}
+			if strippedAny {
+				_ = writeJSONAtomic(path, compiled.cfg)
+			}
+			return compiled, migratedNSFW, nil
 		}
 		if !errors.Is(err, os.ErrNotExist) {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 
@@ -352,12 +385,12 @@ func LoadHardRegexConfig(path string, legacyEnabled bool, legacyText string) (*c
 	}
 	compiled, err := ValidateAndNormalizeHardRegex(cfg)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if path != "" {
 		_ = writeJSONAtomic(path, compiled.cfg)
 	}
-	return compiled, nil
+	return compiled, nil, nil
 }
 
 func phraseToPattern(phrase string) string {

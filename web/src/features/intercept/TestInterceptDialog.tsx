@@ -27,6 +27,7 @@ export function TestInterceptDialog({
   const [model, setModel] = useState('claude-sonnet-5-5')
   const [system, setSystem] = useState('')
   const [user, setUser] = useState('')
+  const [assistantPrefill, setAssistantPrefill] = useState('')
   const [maxTokens, setMaxTokens] = useState('')
   const [thinkingBudget, setThinkingBudget] = useState('')
   const [effort, setEffort] = useState('none')
@@ -36,6 +37,7 @@ export function TestInterceptDialog({
   const gateNames: Record<StageId, string> = {
     device: m.gateDevice,
     distill: m.gateDistill,
+    nsfw: m.gateNsfw,
     'hard-regex': m.gateHardRegex,
     refusal: m.gateRefusal,
   }
@@ -47,6 +49,7 @@ export function TestInterceptDialog({
       model: model.trim(),
       system,
       user,
+      ...(assistantPrefill.trim() ? { assistant_prefill: assistantPrefill } : {}),
       max_output_tokens: parsedMax && Number.isFinite(parsedMax) ? Math.floor(parsedMax) : null,
       thinking_budget:
         parsedBudget && Number.isFinite(parsedBudget) ? Math.floor(parsedBudget) : null,
@@ -211,32 +214,55 @@ export function TestInterceptDialog({
             />
           </div>
 
+          <div className="flex flex-col gap-1">
+            <label htmlFor="test-prefill" className="text-xs font-medium text-foreground-muted">
+              {m.testAssistantPrefill}
+            </label>
+            <Textarea
+              id="test-prefill"
+              rows={2}
+              className="font-mono text-xs"
+              value={assistantPrefill}
+              placeholder={m.testAssistantPrefillPlaceholder}
+              onChange={(e) => {
+                setAssistantPrefill(e.target.value)
+              }}
+            />
+          </div>
+
           {runTest.isError && <Callout tone="error">{errorMessage(runTest.error)}</Callout>}
 
           {result && (
             <div className="flex flex-col gap-3 rounded-md border border-border bg-muted p-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <Badge tone={result.blocked ? 'error' : 'success'}>
-                    {result.blocked ? m.testResultBlocked : m.testResultPassed}
+                  <Badge tone={result.blocked ? 'error' : result.shadow ? 'warning' : 'success'}>
+                    {result.blocked
+                      ? m.testResultBlocked
+                      : result.shadow
+                        ? m.testResultShadow
+                        : m.testResultPassed}
                   </Badge>
-                  {result.blocked && result.gate && (
+                  {(result.blocked || result.shadow) && result.gate && (
                     <span className="text-sm font-medium text-foreground">
-                      {gateNames[result.gate]} · HTTP {result.http_status}
+                      {gateNames[result.gate]}
+                      {result.blocked && result.http_status
+                        ? ' · HTTP ' + String(result.http_status)
+                        : ''}
                     </span>
                   )}
                 </div>
-                {result.blocked && result.action && (
+                {(result.blocked || result.shadow) && result.action && (
                   <Badge tone={result.action === 'ban' ? 'error' : 'warning'}>
                     {result.action === 'ban' ? m.actionBan : m.actionStrike}
                   </Badge>
                 )}
               </div>
 
-              {result.blocked && result.message && (
+              {(result.blocked || result.shadow) && result.message && (
                 <p className="text-sm text-foreground">{result.message}</p>
               )}
-              {result.blocked && result.rule && (
+              {(result.blocked || result.shadow) && result.rule && (
                 <p className="font-mono text-xs break-all text-foreground-muted">
                   {m.testMatchedRule}: {result.rule}
                 </p>
@@ -244,34 +270,65 @@ export function TestInterceptDialog({
 
               <ul className="divide-y divide-border rounded-md border border-border bg-surface">
                 {result.steps.map((step, idx) => (
-                  <li
-                    key={step.gate}
-                    className="flex items-center justify-between gap-3 px-3 py-2 text-xs"
-                  >
-                    <div className="flex min-w-0 items-center gap-2">
-                      <span className="font-mono text-foreground-subtle">{idx + 1}</span>
-                      <span className="font-medium text-foreground">{gateNames[step.gate]}</span>
-                      {step.detail && (
-                        <span className="truncate font-mono text-foreground-muted">
-                          {step.detail}
-                        </span>
-                      )}
+                  <li key={step.gate} className="flex flex-col gap-1 px-3 py-2 text-xs">
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="flex min-w-0 items-center gap-2">
+                        <span className="font-mono text-foreground-subtle">{idx + 1}</span>
+                        <span className="font-medium text-foreground">{gateNames[step.gate]}</span>
+                        {step.detail && (
+                          <span className="truncate font-mono text-foreground-muted">
+                            {step.detail}
+                          </span>
+                        )}
+                      </div>
+                      <Badge
+                        tone={
+                          step.status === 'blocked'
+                            ? 'error'
+                            : step.status === 'shadow'
+                              ? 'warning'
+                              : step.status === 'passed'
+                                ? 'success'
+                                : 'neutral'
+                        }
+                      >
+                        {step.status === 'blocked'
+                          ? m.testStepBlocked
+                          : step.status === 'shadow'
+                            ? m.testStepShadow
+                            : step.status === 'passed'
+                              ? m.testStepPassed
+                              : m.testStepSkipped}
+                      </Badge>
                     </div>
-                    <Badge
-                      tone={
-                        step.status === 'blocked'
-                          ? 'error'
-                          : step.status === 'passed'
-                            ? 'success'
-                            : 'neutral'
-                      }
-                    >
-                      {step.status === 'blocked'
-                        ? m.testStepBlocked
-                        : step.status === 'passed'
-                          ? m.testStepPassed
-                          : m.testStepSkipped}
-                    </Badge>
+                    {step.gate === 'nsfw' &&
+                      ((step.matched_terms?.length ?? 0) > 0 ||
+                        (step.exempted_terms?.length ?? 0) > 0) && (
+                        <div className="pl-5 flex flex-wrap gap-2 font-mono text-[11px] text-foreground-muted">
+                          {step.medium_threshold !== undefined && (
+                            <span>
+                              {m.testScoreSummary}: {step.score ?? 0} / {step.medium_threshold} (
+                              {step.high_threshold})
+                            </span>
+                          )}
+                          {step.matched_terms && step.matched_terms.length > 0 && (
+                            <span className="text-error-text">
+                              {m.testMatchedTerms}:{' '}
+                              {step.matched_terms
+                                .map((t) => t.term + '+' + String(t.effective_weight))
+                                .join(', ')}
+                            </span>
+                          )}
+                          {step.exempted_terms && step.exempted_terms.length > 0 && (
+                            <span className="text-success-text">
+                              {m.testExemptedTerms}:{' '}
+                              {step.exempted_terms
+                                .map((t) => t.term + '(' + t.reason + ')')
+                                .join(', ')}
+                            </span>
+                          )}
+                        </div>
+                      )}
                   </li>
                 ))}
               </ul>

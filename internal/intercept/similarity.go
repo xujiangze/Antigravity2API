@@ -74,6 +74,10 @@ type PreparedPrompt struct {
 	UserScan   string
 	// LatestUserScan 是最新一条非工具回传用户轮的扫描文本，供蒸馏检测聚焦当前提问
 	LatestUserScan string
+	// PrefillScan 是最后一条消息为 assistant 预填时的扫描文本，供成人内容检测防范续写诱导
+	PrefillScan string
+	// PrefillNorm 是末尾 assistant 预填的归一化文本
+	PrefillNorm string
 	// UserTurnCount 是含实质正文的用户轮次数，供蒸馏结构特征判断是否单轮
 	UserTurnCount int
 	// CombinedHash 是 SystemNorm + UserNorm 的精确 SHA-256，用作重试去重键与联合精确指纹
@@ -87,6 +91,8 @@ type PreparedPrompt struct {
 	// UserPreview 与 SystemPreview 分别是最新用户提问与客户端系统提示的短摘要
 	UserPreview   string
 	SystemPreview string
+	// Shadow 记录观察模式下命中但放行的风控审计结果，供请求账本留存
+	Shadow *ShadowVerdict
 }
 
 // PreparePrompt 以默认预处理选项（去提醒 + 展开 Base64）构建双轨特征
@@ -194,6 +200,27 @@ func PreparePromptWithOptions(sanitizedSystem string, sanitizedContents []antigr
 		latestScan = appendExpandedBase64(latestScan)
 	}
 
+	var prefillScan, prefillNorm string
+	if n := len(sanitizedContents); n > 0 && sanitizedContents[n-1].Role == antigravity.RoleAssistant {
+		var prefillParts []string
+		for _, part := range sanitizedContents[n-1].Parts {
+			if part.Thought || part.FunctionCall != nil || part.FunctionResult != nil || part.Text == "" {
+				continue
+			}
+			prefillParts = append(prefillParts, part.Text)
+		}
+		if joined := strings.TrimSpace(strings.Join(prefillParts, "\n")); joined != "" {
+			prefillScan = joined
+			if opts.StripReminders {
+				prefillScan = CleanSegment(joined)
+			}
+			if opts.ExpandBase64 {
+				prefillScan = appendExpandedBase64(prefillScan)
+			}
+			prefillNorm = NormalizeText(CleanSegment(joined))
+		}
+	}
+
 	var out PreparedPrompt
 	out.SystemClean = sysClean
 	out.UserClean = userClean
@@ -202,10 +229,16 @@ func PreparePromptWithOptions(sanitizedSystem string, sanitizedContents []antigr
 	out.SystemScan = sysScanBase
 	out.UserScan = userScanBase
 	out.LatestUserScan = latestScan
+	out.PrefillScan = prefillScan
+	out.PrefillNorm = prefillNorm
 	out.UserTurnCount = userTurnCount
 
-	if sysNorm != "" || userNorm != "" {
-		out.CombinedHash = hashTag("combined", sysNorm, userNorm)
+	if sysNorm != "" || userNorm != "" || prefillNorm != "" {
+		if prefillNorm != "" {
+			out.CombinedHash = hashTag("combined", sysNorm, userNorm, prefillNorm)
+		} else {
+			out.CombinedHash = hashTag("combined", sysNorm, userNorm)
+		}
 	}
 	if userNorm != "" {
 		out.UserHash = hashTag("user", userNorm)
@@ -220,6 +253,9 @@ func PreparePromptWithOptions(sanitizedSystem string, sanitizedContents []antigr
 	}
 	if sysClean != "" {
 		out.SystemPreview = truncatePreview(sysClean)
+	}
+	if out.UserPreview == "" && prefillScan != "" {
+		out.UserPreview = truncatePreview(prefillScan)
 	}
 	return out
 }

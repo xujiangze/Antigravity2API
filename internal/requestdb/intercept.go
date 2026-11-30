@@ -12,9 +12,9 @@ import (
 
 // InterceptVerdict 是写入 requests.intercept 列的结构化风控判定记录
 type InterceptVerdict struct {
-	// Kind 取值：block、pass 或 upstream_refusal
+	// Kind 取值：block、shadow、pass 或 upstream_refusal
 	Kind string `json:"kind"`
-	// By 取值：device、distill、hard-regex、refusal（block）；clean、unchecked（pass）；upstream（upstream_refusal）
+	// By 取值：device、distill、nsfw、hard-regex、refusal（block）；nsfw（shadow）；clean、unchecked（pass）；upstream（upstream_refusal）
 	By string `json:"by"`
 	// Keyword 是触发的短词或原因标签（用于命中归并与展示）
 	Keyword string `json:"keyword,omitempty"`
@@ -42,8 +42,10 @@ type InterceptStats struct {
 	Total            int64              `json:"total"`
 	Blocked          int64              `json:"blocked"`
 	Passed           int64              `json:"passed"`
+	ShadowHits       int64              `json:"shadow_hits"`
 	UpstreamRefusals int64              `json:"upstream_refusals"`
 	Blocks           []InterceptHitRow  `json:"blocks"`
+	Shadows          []InterceptHitRow  `json:"shadows"`
 	Passes           []InterceptPassRow `json:"passes"`
 }
 
@@ -85,12 +87,19 @@ func IsUpstreamRefusalVerdict(raw string) bool {
 	return ok && v.Kind == "upstream_refusal"
 }
 
+// IsShadowVerdict 判断 requests.intercept 串是否标记为观察模式命中（需留存正文以便排查误伤）
+func IsShadowVerdict(raw string) bool {
+	v, ok := ParseInterceptVerdict(raw)
+	return ok && v.Kind == "shadow"
+}
+
 // InterceptStats 统计自 since 起的漏斗总量、各关归并命中与放行分布（自动兼容旧记录）
 func (store *Store) InterceptStats(ctx context.Context, since time.Time) (InterceptStats, error) {
 	stats := InterceptStats{
-		Since:  since.UTC(),
-		Blocks: []InterceptHitRow{},
-		Passes: []InterceptPassRow{},
+		Since:   since.UTC(),
+		Blocks:  []InterceptHitRow{},
+		Shadows: []InterceptHitRow{},
+		Passes:  []InterceptPassRow{},
 	}
 	if store == nil {
 		return stats, nil
@@ -106,6 +115,7 @@ func (store *Store) InterceptStats(ctx context.Context, since time.Time) (Interc
 		by, keyword, rule string
 	}
 	blockMap := make(map[hitKey]int64)
+	shadowMap := make(map[hitKey]int64)
 	passMap := make(map[string]int64)
 
 	for rows.Next() {
@@ -120,6 +130,12 @@ func (store *Store) InterceptStats(ctx context.Context, since time.Time) (Interc
 			stats.Blocked++
 			key := hitKey{by: verdict.By, keyword: verdict.Keyword, rule: verdict.Rule}
 			blockMap[key]++
+		case "shadow":
+			stats.Passed++
+			stats.ShadowHits++
+			passMap["shadow"]++
+			key := hitKey{by: verdict.By, keyword: verdict.Keyword, rule: verdict.Rule}
+			shadowMap[key]++
 		case "upstream_refusal":
 			stats.Passed++
 			stats.UpstreamRefusals++
@@ -133,6 +149,18 @@ func (store *Store) InterceptStats(ctx context.Context, since time.Time) (Interc
 		return stats, err
 	}
 
+	sortHits := func(rows []InterceptHitRow) {
+		slices.SortFunc(rows, func(a, b InterceptHitRow) int {
+			if a.Count != b.Count {
+				return cmp.Compare(b.Count, a.Count)
+			}
+			if c := cmp.Compare(a.By, b.By); c != 0 {
+				return c
+			}
+			return cmp.Compare(a.Keyword, b.Keyword)
+		})
+	}
+
 	for key, count := range blockMap {
 		stats.Blocks = append(stats.Blocks, InterceptHitRow{
 			By:      key.by,
@@ -141,15 +169,17 @@ func (store *Store) InterceptStats(ctx context.Context, since time.Time) (Interc
 			Count:   count,
 		})
 	}
-	slices.SortFunc(stats.Blocks, func(a, b InterceptHitRow) int {
-		if a.Count != b.Count {
-			return cmp.Compare(b.Count, a.Count)
-		}
-		if c := cmp.Compare(a.By, b.By); c != 0 {
-			return c
-		}
-		return cmp.Compare(a.Keyword, b.Keyword)
-	})
+	sortHits(stats.Blocks)
+
+	for key, count := range shadowMap {
+		stats.Shadows = append(stats.Shadows, InterceptHitRow{
+			By:      key.by,
+			Keyword: key.keyword,
+			Rule:    key.rule,
+			Count:   count,
+		})
+	}
+	sortHits(stats.Shadows)
 	for by, count := range passMap {
 		stats.Passes = append(stats.Passes, InterceptPassRow{By: by, Count: count})
 	}
@@ -162,8 +192,8 @@ func (store *Store) InterceptStats(ctx context.Context, since time.Time) (Interc
 	return stats, nil
 }
 
-// InterceptFeed 按时间倒序返回自 since 起的拦截流水或上游拒答漏拦请求记录
-// gate 取值：all（全部四关拦截）、device、distill、hard-regex、refusal 或 upstream（上游拒答漏拦）
+// InterceptFeed 按时间倒序返回自 since 起的拦截流水、观察模式命中或上游拒答漏拦请求记录
+// gate 取值：all（全部五关实际拦截）、device、distill、nsfw（含观察模式命中）、hard-regex、refusal 或 upstream（上游拒答漏拦）
 func (store *Store) InterceptFeed(ctx context.Context, since time.Time, gate string, limit int) ([]Row, bool, error) {
 	if store == nil {
 		return []Row{}, false, nil
@@ -177,9 +207,12 @@ func (store *Store) InterceptFeed(ctx context.Context, since time.Time, gate str
 	}
 
 	var query string
-	if gate == "upstream" {
+	switch gate {
+	case "upstream":
 		query = `SELECT ` + rowColumns + ` FROM requests WHERE time >= ? AND intercept LIKE '%"upstream_refusal"%' ORDER BY time DESC, id DESC LIMIT ?`
-	} else {
+	case "nsfw":
+		query = `SELECT ` + rowColumns + ` FROM requests WHERE time >= ? AND (error_phase = 'intercept' OR intercept LIKE '%"block"%' OR intercept LIKE '%"shadow"%') ORDER BY time DESC, id DESC LIMIT ?`
+	default:
 		query = `SELECT ` + rowColumns + ` FROM requests WHERE time >= ? AND (error_phase = 'intercept' OR intercept LIKE '%"block"%') ORDER BY time DESC, id DESC LIMIT ?`
 	}
 
@@ -203,11 +236,16 @@ func (store *Store) InterceptFeed(ctx context.Context, since time.Time, gate str
 		if row.Intercept == "" {
 			row.Intercept = EncodeInterceptVerdict(verdict)
 		}
-		if gate == "upstream" {
+		switch gate {
+		case "upstream":
 			if verdict.Kind != "upstream_refusal" {
 				continue
 			}
-		} else {
+		case "nsfw":
+			if (verdict.Kind != "block" && verdict.Kind != "shadow") || verdict.By != "nsfw" {
+				continue
+			}
+		default:
 			if verdict.Kind != "block" {
 				continue
 			}
@@ -237,6 +275,8 @@ func resolveVerdict(errorPhase, errorCode, errText, rawVerdict string) Intercept
 			return InterceptVerdict{Kind: "block", By: "device", Keyword: "device"}
 		case "distill_blocked":
 			return InterceptVerdict{Kind: "block", By: "distill", Keyword: extractReasonTail(errText)}
+		case "nsfw_blocked":
+			return InterceptVerdict{Kind: "block", By: "nsfw", Keyword: extractReasonTail(errText)}
 		case "hard_regex", "hard_rule":
 			return InterceptVerdict{Kind: "block", By: "hard-regex", Keyword: extractReasonTail(errText)}
 		case "refusal_exact":

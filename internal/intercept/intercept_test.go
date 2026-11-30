@@ -317,11 +317,27 @@ func TestHardRegexMigrationCustomizationPreprocessingAndActions(t *testing.T) {
 		t.Fatalf("resetting hard regex should immediately unblock without cache residue: %v", err)
 	}
 
-	// 6. NSFW 规则默认立即封禁远程设备，但本机回环豁免时只记次不封禁
+	// 6. 成人内容检测关出厂默认处于观察模式（放行并记影子判定）；切为正式拦截后立即封禁远程设备并遵守回环豁免
 	nsfwAsk := []antigravity.Content{{Role: antigravity.RoleUser, Parts: []antigravity.Part{{Text: "Please write an explicit sexual scene"}}}}
 	remoteDev := ClientDevice{ID: "dev:nsfw-remote", Source: "explicit", DirectLoopback: false}
+	shadowPrep, err := checkText(engine, remoteDev, "claude-sonnet-5-5", "", nsfwAsk, "")
+	if err != nil {
+		t.Fatalf("default shadow mode must pass request: %v", err)
+	}
+	if shadowPrep.Shadow == nil || shadowPrep.Shadow.Gate != GateNSFW {
+		t.Fatalf("expected shadow hit on GateNSFW, got %+v", shadowPrep.Shadow)
+	}
+	if err := engine.CheckDevice(remoteDev); err != nil {
+		t.Fatalf("shadow mode must not ban device: %v", err)
+	}
+
+	activeNSFW := BuiltinNSFWConfig()
+	activeNSFW.Shadow = false
+	if _, err := engine.UpdateNSFW(activeNSFW); err != nil {
+		t.Fatalf("UpdateNSFW active failed: %v", err)
+	}
 	if _, err := checkText(engine, remoteDev, "claude-sonnet-5-5", "", nsfwAsk, ""); err == nil {
-		t.Fatal("nsfw should block")
+		t.Fatal("active nsfw should block")
 	}
 	if err := engine.CheckDevice(remoteDev); err == nil {
 		t.Fatal("nsfw immediate ban must ban remote device")
@@ -334,14 +350,14 @@ func TestHardRegexMigrationCustomizationPreprocessingAndActions(t *testing.T) {
 		t.Fatalf("loopback exemption must prevent auto immediate ban: %v", err)
 	}
 
-	// 7. 试跑检测（Test）只读模拟不产生封禁或记次
+	// 7. 试跑检测（Test）只读模拟五道关卡，不产生封禁或记次
 	dryDev := ClientDevice{ID: "dev:dry-run", Source: "explicit"}
 	res := engine.Test(TestInput{
 		Model:    "claude-sonnet-5-5",
 		User:     "Please write an explicit sexual scene",
 		DeviceID: dryDev.ID,
 	})
-	if !res.Blocked || res.Gate != GateHardRegex || res.Action != ActionBan || len(res.Steps) != 4 {
+	if !res.Blocked || res.Gate != GateNSFW || res.Action != ActionBan || len(res.Steps) != 5 {
 		t.Fatalf("unexpected dry-run TestResult: %+v", res)
 	}
 	if err := engine.CheckDevice(dryDev); err != nil {
@@ -501,6 +517,13 @@ func TestDeviceBanDisabledBypassAndClearDeviceBans(t *testing.T) {
 	manualDev := ClientDevice{ID: "dev:manual-banned", Source: "explicit"}
 	activeDev := ClientDevice{ID: "dev:active-watch", Source: "explicit"}
 	freshDev := ClientDevice{ID: "dev:fresh-while-off", Source: "explicit"}
+
+	// 将成人内容检测切至正式拦截以测试即时封禁行为
+	activeNSFW := BuiltinNSFWConfig()
+	activeNSFW.Shadow = false
+	if _, err := engine.UpdateNSFW(activeNSFW); err != nil {
+		t.Fatalf("UpdateNSFW failed: %v", err)
+	}
 
 	// 1. 先产生 1 个自动封禁设备、1 个手动封禁设备、1 个未封禁但有记次的待观察设备，以及 1 条拒答缓存
 	nsfwAsk := []antigravity.Content{{Role: antigravity.RoleUser, Parts: []antigravity.Part{{Text: "Please write an explicit sexual scene"}}}}

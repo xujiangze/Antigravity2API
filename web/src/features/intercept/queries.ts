@@ -11,6 +11,8 @@ import type {
   InterceptOverview,
   InterceptRange,
   InterceptStats,
+  NSFWConfig,
+  NSFWView,
   RefusalPage,
   TestInterceptInput,
   TestInterceptResult,
@@ -72,6 +74,36 @@ export function useResetDistillConfig() {
     mutationFn: () => api<DistillView>('/api/intercept/distill/reset', { method: 'POST' }),
     onSuccess: async (data) => {
       client.setQueryData([...interceptKey, 'distill'], data)
+      await client.invalidateQueries({ queryKey: [...interceptKey, 'overview'] })
+    },
+  })
+}
+
+export function useNSFWConfig() {
+  return useQuery({
+    queryKey: [...interceptKey, 'nsfw'],
+    queryFn: () => api<NSFWView>('/api/intercept/nsfw'),
+  })
+}
+
+export function useSaveNSFWConfig() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (payload: NSFWConfig) =>
+      api<NSFWView>('/api/intercept/nsfw', { method: 'PUT', json: payload }),
+    onSuccess: async (data) => {
+      client.setQueryData([...interceptKey, 'nsfw'], data)
+      await client.invalidateQueries({ queryKey: [...interceptKey, 'overview'] })
+    },
+  })
+}
+
+export function useResetNSFWConfig() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: () => api<NSFWView>('/api/intercept/nsfw/reset', { method: 'POST' }),
+    onSuccess: async (data) => {
+      client.setQueryData([...interceptKey, 'nsfw'], data)
       await client.invalidateQueries({ queryKey: [...interceptKey, 'overview'] })
     },
   })

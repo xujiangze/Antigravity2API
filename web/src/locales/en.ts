@@ -1498,10 +1498,10 @@ export const messages: Catalog = {
       'Gate 2: Multi-layer detection for CoT harvest wrappers, distill regexes, template needles, benchmark fingerprints, and high-thinking contest structure.',
     gateHardRegex: 'Hard Regex',
     gateHardRegexDesc:
-      'Gate 3: Deterministic regex rules by category and scope; blocks immediately without polluting the refusal cache.',
+      'Gate 4: Deterministic regex rules by category and scope; blocks immediately without polluting the refusal cache.',
     gateRefusal: 'Refusal Cache',
     gateRefusalDesc:
-      'Gate 4: Blocks prompts matching or closely resembling past upstream refusals (dual-track exact + MinHash similarity).',
+      'Gate 5: Blocks prompts matching or closely resembling past upstream refusals (dual-track exact + MinHash similarity).',
     hitsTitle: 'Hit Breakdown',
     hitsHint:
       'Grouped by matched keyword and rule. Investigate spikes for potential false positives.',
@@ -1671,5 +1671,85 @@ export const messages: Catalog = {
     testStepBlocked: 'Blocked',
     testStepPassed: 'Passed',
     testStepSkipped: 'Skipped',
+    gateNsfw: 'Adult Content',
+    gateNsfwDesc:
+      'Gate 3: Multi-signal adult content detection combining composite redlines, static template similarity, weighted keyword accumulation, and anti-false-positive context rules.',
+    gateShadow: 'Shadow',
+    railShadowHits: '{count} shadow hits',
+    statusShadow: 'Shadow Mode',
+    shadowTag: 'Shadow Hit',
+    passShadowLabel: 'Shadow mode hit (passed)',
+    passShadowHint:
+      'Matched a gate running in shadow mode; allowed through with body retained for false-positive audit.',
+    nsfwTitle: 'Adult Content Detection Config',
+    nsfwDescription:
+      'Saved to nsfw-rules.json; defaults to Shadow Mode (audit without blocking) so you can verify accuracy before enforcing.',
+    nsfwShadowCallout:
+      'Shadow Mode is active: matched requests pass through without strikes or bans while recording shadow verdicts and retaining bodies (last 1,000) for audit.',
+    nsfwSaved: 'Adult content detection config saved',
+    nsfwResetDone: 'Adult content detection reset to defaults',
+    nsfwResetTitle: 'Reset adult content detection to factory defaults?',
+    nsfwResetDescription:
+      'Resets all keywords, composite redlines, static templates, compound exclusions, allowlist, thresholds, and restores Shadow Mode.',
+    nsfwEnabledLabel: 'Enable adult content detection',
+    nsfwEnabledHint: 'Disables Gate 3 entirely (including shadow auditing) when off.',
+    nsfwShadowLabel: 'Shadow Mode (audit only)',
+    nsfwShadowHint:
+      'When on, matches are logged and bodies retained without blocking or banning; turn off to enforce blocks.',
+    nsfwMediumThresholdLabel: 'Medium score threshold & action',
+    nsfwMediumThresholdHint:
+      'Deduplicated keyword score triggering medium enforcement (default 4, violation strike).',
+    nsfwHighThresholdLabel: 'High score threshold & action',
+    nsfwHighThresholdHint:
+      'Deduplicated keyword score triggering high enforcement (default 8, immediate ban).',
+    nsfwSimilarityLabel: 'Static template similarity',
+    nsfwSimilarityHint:
+      'Uses 3-gram Jaccard for 32–1024 chars and 128-slot MinHash for longer text; never writes to refusal cache.',
+    nsfwAntiObfLabel: 'Anti-obfuscation normalization',
+    nsfwAntiObfHint:
+      'Strips zero-width chars, converts fullwidth/Traditional Chinese, decodes Leet, and collapses intra-word noise without crossing punctuation.',
+    nsfwScanPrefillLabel: 'Scan trailing assistant prefill',
+    nsfwScanPrefillHint:
+      'Includes the final message when its role is assistant while still skipping earlier assistant turns.',
+    nsfwCodeDampenLabel: 'Code & identifier context dampening',
+    nsfwCodeDampenHint:
+      'Dampens low/medium terms inside genuine code blocks and identifiers (disguised prose blocks and redlines are not dampened).',
+    nsfwNegationExemptLabel: 'Negation & moderation context exemption',
+    nsfwNegationExemptHint:
+      'Skips scoring when preceded or followed within the same clause by negation or moderation terms.',
+    nsfwToolsBoostLabel: 'Tool-session threshold boost',
+    nsfwToolsBoostHint:
+      'Raises medium/high score thresholds by this percentage for coding-agent requests carrying tools (default +50%).',
+    nsfwKeywordsTitle: 'Weighted Keywords (deduplicated accumulation, no single-word block)',
+    nsfwKeywordsHint:
+      'Repeated occurrences of the same term count once; keep single-term weight <= 3 so multiple cues must co-occur.',
+    nsfwKeywordSearchPlaceholder: 'Filter terms…',
+    nsfwColTerm: 'Term',
+    nsfwTermPlaceholder: 'Keyword or phrase',
+    nsfwColWeight: 'Weight',
+    nsfwWordBound: 'Boundary',
+    nsfwRedlinesTitle: 'Composite Redlines (multi-feature immediate match)',
+    nsfwRedlinesHint:
+      'Strictly narrow multi-feature regexes (CSAM, explicit creation intent, high-confidence NSFW jailbreak headers).',
+    nsfwColLabel: 'Label',
+    nsfwLabelPlaceholder: 'Rule label (optional)',
+    nsfwTemplatesTitle: 'Static NSFW Template Corpus',
+    nsfwTemplatesHint:
+      'Curated adult RP/jailbreak presets for dual-range similarity matching; defaults to strike per template.',
+    nsfwTemplatePlaceholder: 'Paste known NSFW jailbreak or RP preset (>= 32 chars)…',
+    nsfwExclusionsTitle: 'Legitimate Compound Exclusions',
+    nsfwExclusionsHint:
+      'One per line; masked before keyword scoring (e.g. benign compound words) to eliminate substring false positives.',
+    nsfwAllowlistTitle: 'Admin Allowlist',
+    nsfwAllowlistHint:
+      'One per line; supports literal phrases or /Go regex/, masked prior to detection.',
+    nsfwAllowlistPlaceholder: 'Phrase or /(?i)custom_safe_pattern/',
+    testAssistantPrefill: 'Trailing Assistant Prefill (optional)',
+    testAssistantPrefillPlaceholder: 'Simulate a trailing assistant prefill message…',
+    testResultShadow: 'Shadow Hit (Passed)',
+    testStepShadow: 'Shadow',
+    testScoreSummary: 'Score',
+    testMatchedTerms: 'Matched',
+    testExemptedTerms: 'Exempted',
   },
 }
