@@ -1784,7 +1784,7 @@ Shelves, each as "name: description", followed by example plugins as "- name (id
 
 - 发布包内置构建时的 `rules/rejected.txt`；服务启动时与之后每小时，经 `PROXY` 的第一个代理（为空时跟随系统代理）以 GitHub contents 接口读取 main 分支的同一文件，带上次的 `ETag`，列表没变化时 GitHub 返回 304
 - 读到的列表能解析且版本不低于当前列表时保存为 `RUNTIME_DIR/rejected.txt` 并替换当前列表；启动时内置列表与已保存列表取版本较高者；读取失败时保留当前列表，失败原因在管理端显示
-- `REJECTED_RULES` 为自定义规则，语法同上，与列表合并使用；保存设置后下一次请求生效
+- `REJECTED_RULES` 为自定义规则，语法同上，与列表合并使用；保存设置后下一次请求生效；未设置时为预置的 5 条常见客户端身份句（`prompt.DefaultRejectedRules`，全部属于 `[system]`），设为空则不添加自定义规则
 - 管理端 `GET /api/prompt/rejected` 返回列表版本、规则条数、自定义规则条数、来源（`builtin` 内置或 `remote` 已下载）、上次检查与下载时刻、上次检查的错误和列表原文；`POST /api/prompt/rejected/check` 立即检查一次并返回检查后的状态
 
 一句从同一行中上一个句末标点（`.`、`!`、`?` 后接空白，或全角 `。`、`！`、`？`）之后、或行首缩进与列表符号之后开始，到其后第一个句末标点为止，连同其后空格一起删去；同一行没有句末标点时到行尾（`\r\n` 换行的行尾在 `\r` 之前）。删去后只剩缩进与列表符号的行连同换行一起删去；user 轮中删句后为空的文本 part 一并去掉：

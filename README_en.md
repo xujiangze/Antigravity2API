@@ -313,7 +313,7 @@ The system instruction of every generation request combines the system prompt of
 - **System instruction**: lists every official section plus the client system prompt in official order; each section can be toggled on or off, expanded to inspect or edit its body, restored with "Restore official text", and edited with variable "Insert" (`{{.Client}}` represents the client's own system prompt); "Load preset" fills the full template of a built-in tier
 - **User turn wrapper**: edits the message wrapper template directly (`{{.Text}}` represents the original user message), also with "Load preset" and variable "Insert"
 
-Google rejects requests whose system prompt contains certain client identity sentences and instructions (HTTP 429). The service strips matching sentences before sending using [`rules/rejected.txt`](rules/rejected.txt), updated automatically at startup and every hour; Settings shows the rule list version and last check result, offers "Update now", and accepts custom rules (`REJECTED_RULES`, active on the next request after saving).
+Google rejects requests whose system prompt contains certain client identity sentences and instructions (HTTP 429). The service strips matching sentences before sending using [`rules/rejected.txt`](rules/rejected.txt), updated automatically at startup and every hour; Settings shows the rule list version and last check result, offers "Update now", and accepts custom rules (`REJECTED_RULES`, active on the next request after saving). Custom rules come with 5 built-in common client identity sentences by default (`You are a helpful assistant`, Codex desktop, ZCode, Cline, and sentences containing `as an AI assistant`); after upgrading, deployments without `REJECTED_RULES` in `.env` pick them up as well, and clearing the field turns them off.
 
 ## Environment Variables
 
@@ -329,7 +329,7 @@ Google rejects requests whose system prompt contains certain client identity sen
 | `SYSTEM_PROMPT` | System prompt tier: `full`, `medium`, `aggressive`, `custom` | `full` |
 | `SYSTEM_PROMPT_TEMPLATE` | `custom` system instruction template (use double quotes with `\n` for multi-line) | `medium` tier system instruction |
 | `SYSTEM_PROMPT_USER_TEMPLATE` | `custom` user message template; empty sends messages as is | `medium` tier user wrapper |
-| `REJECTED_RULES` | Custom rejected-sentence rules merged with the auto-updated list (syntax in `rules/rejected.txt`) | empty |
+| `REJECTED_RULES` | Custom rejected-sentence rules merged with the auto-updated list (syntax in `rules/rejected.txt`) | 5 built-in common client identity sentences |
 | `MODEL_MAPPING` | Client model aliases (`alias:model ID`, comma separated) | empty |
 | `MEDIA_OUTPUT` | Generated media output mode: `inline` or `url` | `inline` |
 | `MEDIA_BASE_URL` | Service address used in media links, e.g. `https://ai.example.com` | empty |

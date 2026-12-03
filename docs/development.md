@@ -1044,7 +1044,7 @@ HTTP 请求
 | `error` | 最近一次检查失败原因，成功时省略 |
 | `list` | 当前生效列表的原文 |
 
-- 启动时读入内置 `rules/rejected.txt` 与 `RUNTIME_DIR/rejected.txt` 中版本较新者，再与 `REJECTED_RULES` 合并生效
+- 启动时读入内置 `rules/rejected.txt` 与 `RUNTIME_DIR/rejected.txt` 中版本较新者，再与 `REJECTED_RULES`（未设置时为预置的 5 条常见客户端身份句）合并生效
 - 服务在启动时及此后每小时以 `Accept: application/vnd.github.raw` 与 `If-None-Match` 从 GitHub `contents/rules/rejected.txt?ref=main` 拉取（超时 1 分钟，经全局代理）；校验有效且版本不低于当前列表时原子写入 `RUNTIME_DIR/rejected.txt` 并立即合并生效
 - `POST /api/prompt/rejected/check` 立即执行一次检查并返回最新状态
 

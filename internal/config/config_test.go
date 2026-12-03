@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Mag1cFall/Antigravity2API/internal/prompt"
 )
 
 // isolateEnv 在测试期间移除进程环境中的全部配置项
@@ -203,6 +205,39 @@ func TestSaveWritesOnlyChangedKeys(t *testing.T) {
 	data, err := os.ReadFile(path)
 	if err != nil || string(data) != "NONSTREAM_KEEPALIVE=false\nLOG_LEVEL=warn\n" {
 		t.Fatalf(".env = %q, %v", data, err)
+	}
+}
+
+// TestRejectedRulesDefaultAndClear 验证未设置 REJECTED_RULES 时使用默认规则且保存时不写入，清空后保存为空值，读回仍为空
+func TestRejectedRulesDefaultAndClear(t *testing.T) {
+	isolateEnv(t)
+	path := filepath.Join(t.TempDir(), ".env")
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.RejectedRules != prompt.DefaultRejectedRules {
+		t.Fatalf("默认自定义规则 = %q", cfg.RejectedRules)
+	}
+	if err := cfg.Save(path); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(path); err != nil || strings.Contains(string(data), "REJECTED_RULES") {
+		t.Fatalf(".env = %q, %v", data, err)
+	}
+	cfg.RejectedRules = ""
+	if err := cfg.Save(path); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(path); err != nil || string(data) != "REJECTED_RULES=\n" {
+		t.Fatalf(".env = %q, %v", data, err)
+	}
+	loaded, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.RejectedRules != "" || len(loaded.Invalid) != 0 {
+		t.Fatalf("读回自定义规则 = %q, invalid = %+v", loaded.RejectedRules, loaded.Invalid)
 	}
 }
 

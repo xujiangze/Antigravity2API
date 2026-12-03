@@ -25,6 +25,18 @@ type Rejected struct {
 	user   []*regexp.Regexp
 }
 
+// DefaultRejectedRules 是自定义规则（REJECTED_RULES）的默认值：常见客户端的身份句，语法同规则列表
+const DefaultRejectedRules = `[system]
+You are a helpful assistant
+! Codex desktop
+You are Codex, a coding agent
+! ZCode
+You are ZCode, an interactive agent
+! Cline
+You are Cline, an AI coding agent
+! Other
+as an AI assistant`
+
 // rejected 是请求使用的拒绝句规则，初值为内置列表
 var rejected atomic.Pointer[Rejected]
 

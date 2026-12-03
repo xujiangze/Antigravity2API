@@ -313,7 +313,7 @@ wire_api = "responses"
 - **系统指令**：按官方顺序逐段列出全部官方段落与客户端系统提示，每段可单独开关、展开查看或编辑正文，支持“恢复官方原文”与光标处“插入”变量（`{{.Client}}` 表示客户端自己的系统提示）；顶部“载入预设”可一键填入内置三档全文
 - **user 轮包装**：直接编辑包装模板，`{{.Text}}` 表示用户消息原文，同样提供“载入预设”与变量“插入”
 
-Google 会直接拒绝系统提示中含某些客户端身份句与说明文字的请求（返回 429）。服务在发送前删去匹配句子，规则列表位于 [`rules/rejected.txt`](rules/rejected.txt)，启动时与每小时自动更新；设置页显示列表版本与上次检查结果，支持“立即更新”与自定义规则（`REJECTED_RULES`，保存后下一次请求生效）。
+Google 会直接拒绝系统提示中含某些客户端身份句与说明文字的请求（返回 429）。服务在发送前删去匹配句子，规则列表位于 [`rules/rejected.txt`](rules/rejected.txt)，启动时与每小时自动更新；设置页显示列表版本与上次检查结果，支持“立即更新”与自定义规则（`REJECTED_RULES`，保存后下一次请求生效）。自定义规则默认预置 5 条常见客户端的身份句（`You are a helpful assistant`、Codex desktop、ZCode、Cline，以及含 `as an AI assistant` 的句子）；升级后 `.env` 中未设置 `REJECTED_RULES` 的部署同样生效，清空后保存即关闭。
 
 ## 环境变量
 
@@ -329,7 +329,7 @@ Google 会直接拒绝系统提示中含某些客户端身份句与说明文字�
 | `SYSTEM_PROMPT` | 系统提示档位：`full`、`medium`、`aggressive`、`custom` | `full` |
 | `SYSTEM_PROMPT_TEMPLATE` | `custom` 档位系统指令模板（多行用双引号加 `\n`） | `medium` 档系统指令 |
 | `SYSTEM_PROMPT_USER_TEMPLATE` | `custom` 档位用户消息模板，为空时原样发送 | `medium` 档用户包装 |
-| `REJECTED_RULES` | 自定义拒绝句规则，与自动更新列表合并，语法见 `rules/rejected.txt` | 空 |
+| `REJECTED_RULES` | 自定义拒绝句规则，与自动更新列表合并，语法见 `rules/rejected.txt` | 预置 5 条常见客户端身份句 |
 | `MODEL_MAPPING` | 客户端模型名映射（`别名:模型 ID`，逗号分隔） | 空 |
 | `MEDIA_OUTPUT` | 生成媒体输出方式：`inline` 或 `url` | `inline` |
 | `MEDIA_BASE_URL` | 媒体链接使用的服务地址，如 `https://ai.example.com` | 空 |

@@ -114,7 +114,7 @@ type Config struct {
 	SystemPromptTemplate string
 	// SystemPromptUserTemplate 是 custom 档的 user 轮模板，为空时 user 轮不包装
 	SystemPromptUserTemplate string
-	// RejectedRules 是与上游拒绝句列表合并使用的自定义规则，语法同 rules/rejected.txt
+	// RejectedRules 是与上游拒绝句列表合并使用的自定义规则，语法同 rules/rejected.txt，默认为 prompt.DefaultRejectedRules
 	RejectedRules string
 	// InterceptEnabled 控制选号出站前的前置风控总开关
 	InterceptEnabled bool
@@ -194,6 +194,7 @@ func Default() Config {
 		SystemPrompt:             "full",
 		SystemPromptTemplate:     prompt.Builtins[prompt.TierMedium].System,
 		SystemPromptUserTemplate:   prompt.Builtins[prompt.TierMedium].User,
+		RejectedRules:              prompt.DefaultRejectedRules,
 		InterceptEnabled:           true,
 		InterceptHardRulesEnabled:  true,
 		InterceptRefusalEnabled:    true,
