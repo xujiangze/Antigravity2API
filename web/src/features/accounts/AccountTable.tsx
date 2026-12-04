@@ -1,12 +1,14 @@
 import {
   Clock,
   Download,
+  Gauge,
   Hourglass,
   Info,
   ListOrdered,
   LoaderCircle,
   MoreHorizontal,
   Network,
+  Pause,
   RefreshCw,
   RotateCcw,
   Sparkles,
@@ -29,12 +31,18 @@ import { Table, Td, Th } from '@/components/ui/table'
 import { Tooltip } from '@/components/ui/tooltip'
 import { AccountReason, AccountStatusBadge } from '@/features/accounts/AccountStatus'
 import { quotaFailure, type QuotaRefresh } from '@/features/accounts/actions'
-import { creditsShort, statusOf } from '@/features/accounts/status'
+import {
+  creditsShort,
+  hasPacingNote,
+  pacingLine,
+  pacingNotes,
+  statusOf,
+} from '@/features/accounts/status'
 import { SwitchClientDialog } from '@/features/accounts/SwitchClientDialog'
 import { FamilyBadge, TierBadge } from '@/features/accounts/TierBadge'
 import type { Account } from '@/features/accounts/types'
 import { cellBuckets, groups, nameOf } from '@/features/quota/quota'
-import { QuotaLine } from '@/features/quota/QuotaLine'
+import { PacingLine, QuotaLine } from '@/features/quota/QuotaLine'
 import { formatFullDateTime, formatNumber, formatRelative, type Locale } from '@/lib/format'
 import { fill, serverText, useI18n, useMessages } from '@/lib/i18n'
 import { usePhone } from '@/lib/media'
@@ -52,7 +60,7 @@ export interface RowActions {
   onExport: (account: Account) => void
 }
 
-// QuotaCell 显示账户一个额度组的 5 小时与每周额度，compact 时窄屏两个窗口排成一行、只显示百分比
+// QuotaCell 显示账户一个额度组的 5 小时与每周额度，额度配速生效时下方另有一行配速窗口内的花费，compact 时窄屏各行排成一行、只显示百分比，配速行另起一行
 export function QuotaCell({
   account,
   group,
@@ -74,10 +82,14 @@ export function QuotaCell({
       </span>
     )
   }
+  const pacing = pacingLine(account, group)
   return (
     <div
       className={
-        'flex flex-col gap-2 ' + (compact ? 'max-sm:flex-1 max-sm:flex-row max-sm:gap-4' : '')
+        'flex flex-col gap-2 ' +
+        (compact
+          ? 'max-sm:flex-1 max-sm:flex-row max-sm:flex-wrap max-sm:gap-x-4 max-sm:gap-y-1'
+          : '')
       }
     >
       {buckets.map((bucket) => (
@@ -90,6 +102,14 @@ export function QuotaCell({
           compact={compact}
         />
       ))}
+      {pacing && (
+        <PacingLine
+          windowHours={account.pacing.window_hours}
+          group={pacing}
+          percent={account.pacing.percent}
+          compact={compact}
+        />
+      )}
     </div>
   )
 }
@@ -151,6 +171,37 @@ function CreditsTag({ account }: { account: Account }) {
   )
 }
 
+// PacingTag 是账户额度配速的标签：有额度组配速中时为警示色，配速暂停时为中性色，悬停显示配速中的额度组与预计恢复时间或暂停截止时间；两者都没有时不显示
+function PacingTag({ account, now }: { account: Account; now: Date }) {
+  const m = useMessages('accounts')
+  const q = useMessages('quota')
+  const { locale } = useI18n()
+  const notes = pacingNotes(account, now, m, q, locale)
+  if (notes.paused) {
+    return (
+      <Tooltip label={notes.paused}>
+        <span className="inline-flex">
+          <Tag>
+            <Pause size={12} aria-hidden />
+            {m.pacingPausedTag}
+          </Tag>
+        </span>
+      </Tooltip>
+    )
+  }
+  if (notes.paced.length === 0) return null
+  return (
+    <Tooltip label={notes.paced.map((item) => item.text).join(' · ')}>
+      <span className="inline-flex">
+        <Tag warning>
+          <Gauge size={12} aria-hidden />
+          {m.pacingTag}
+        </Tag>
+      </span>
+    </Tooltip>
+  )
+}
+
 // IconAction 是行内图标按钮，带提示
 function IconAction({
   label,
@@ -183,6 +234,20 @@ function IconAction({
 
 // wideQuery 是行内显示刷新额度按钮的窗口宽度，与 xl 断点一致
 const wideQuery = '(min-width: 80rem)'
+
+// quotaCellClass 是账户行中额度列容器的类：没有配速行时高度固定，额度桶少时行高不变；有配速行（pacing）时高度由内容决定，窄屏卡片中配速行另起一行
+function quotaCellClass(pacing: boolean) {
+  return pacing
+    ? 'flex flex-col justify-center max-sm:flex-row max-sm:items-start max-sm:justify-start max-sm:gap-3'
+    : 'flex h-[80px] flex-col justify-center max-sm:h-4! max-sm:flex-row max-sm:items-center max-sm:justify-start max-sm:gap-3 @min-[200px]:h-[40px]'
+}
+
+// statusCellClass 是账户行中状态列容器的类：高度固定；原因行带配速说明（pacing）时可多显示一行，高度改为最小高度，多出的一行不被裁掉
+function statusCellClass(pacing: boolean) {
+  return pacing
+    ? 'flex min-h-[72px] flex-col items-start justify-center gap-1 max-sm:h-6 max-sm:min-h-6 max-sm:flex-row max-sm:items-center max-sm:justify-start max-sm:gap-2 max-sm:overflow-hidden xl:min-h-[60px]'
+    : 'flex h-[72px] flex-col items-start justify-center gap-1 max-sm:h-6 max-sm:flex-row max-sm:items-center max-sm:justify-start max-sm:gap-2 max-sm:overflow-hidden xl:h-[60px]'
+}
 
 // RefreshQuotaItem 是行内没有刷新额度按钮时菜单中的刷新额度，菜单打开时按窗口宽度决定是否显示
 function RefreshQuotaItem({ onSelect }: { onSelect: () => void }) {
@@ -332,6 +397,7 @@ const AccountRow = memo(function AccountRow({
                   </IconTag>
                 )}
                 {!phone && account.ai_credits && <CreditsTag account={account} />}
+                <PacingTag account={account} now={now} />
                 {account.proxy && (
                   <IconTag
                     label={fill(m.proxyInUse, { proxy: account.proxy })}
@@ -366,7 +432,7 @@ const AccountRow = memo(function AccountRow({
         </div>
       </Td>
       <Td className="max-sm:col-span-2">
-        <div className="flex h-[72px] flex-col items-start justify-center gap-1 max-sm:h-6 max-sm:flex-row max-sm:items-center max-sm:justify-start max-sm:gap-2 max-sm:overflow-hidden xl:h-[60px]">
+        <div className={statusCellClass(hasPacingNote(account, now))}>
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1 max-sm:shrink-0 max-sm:flex-nowrap">
             <AccountStatusBadge account={account} />
             {(statusOf(account) === 'error' || (phone && statusOf(account) === 'verify')) && (
@@ -452,7 +518,12 @@ const AccountRow = memo(function AccountRow({
               </button>
             </div>
           ) : (
-            <div className="line-clamp-2 max-w-full min-w-0 text-xs max-sm:line-clamp-1 max-sm:flex-1">
+            <div
+              className={
+                (hasPacingNote(account, now) ? 'line-clamp-3' : 'line-clamp-2') +
+                ' max-w-full min-w-0 text-xs max-sm:line-clamp-1 max-sm:flex-1'
+              }
+            >
               <AccountReason account={account} now={now} />
             </div>
           )}
@@ -461,7 +532,7 @@ const AccountRow = memo(function AccountRow({
       {groups.map((group) => (
         <Td key={group} className="max-sm:col-span-2">
           <div className="@container">
-            <div className="flex h-[80px] flex-col justify-center max-sm:h-4! max-sm:flex-row max-sm:items-center max-sm:justify-start max-sm:gap-3 @min-[200px]:h-[40px]">
+            <div className={quotaCellClass(pacingLine(account, group) !== undefined)}>
               <span className="w-[6rem] shrink-0 truncate text-xs text-foreground-muted sm:hidden">
                 {q[group]}
               </span>

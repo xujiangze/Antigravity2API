@@ -42,13 +42,15 @@ function failureNote(record: RequestRecord, m: Catalog['requests']): string {
       ? m.failCapacity
       : record.error_code === 'QUOTA_EXHAUSTED'
         ? m.failQuota
-        : record.error_code === 'VALIDATION_REQUIRED'
-          ? m.failVerify
-          : record.upstream_status === 429 &&
-              record.error_code === 'RESOURCE_EXHAUSTED' &&
-              !last?.retry_delay
-            ? m.failRejected
-            : ''
+        : record.error_code === 'QUOTA_PACED'
+          ? m.failPaced
+          : record.error_code === 'VALIDATION_REQUIRED'
+            ? m.failVerify
+            : record.upstream_status === 429 &&
+                record.error_code === 'RESOURCE_EXHAUSTED' &&
+                !last?.retry_delay
+              ? m.failRejected
+              : ''
   const accounts = new Set(record.attempts?.map((attempt) => attempt.account)).size
   return [reason, accounts > 1 ? fill(m.failTried, { count: accounts }) : '']
     .filter(Boolean)

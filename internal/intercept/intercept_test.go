@@ -658,12 +658,14 @@ func TestDeviceBanDisabledBypassAndClearDeviceBans(t *testing.T) {
 	}
 
 	// 重启后验证持久化一致：activeDev 仍有 1 次记次，拒答缓存仍在（2 条），已封列表为空
+	// 重开后的引擎沿用测试时钟：记次是否仍在统计窗口内按时钟判断，用真实时钟会在固定日期之后过期
 	_ = engine.Close()
 	reloaded, err := Open(dbPath, policy)
 	if err != nil {
 		t.Fatalf("reopen failed: %v", err)
 	}
 	defer reloaded.Close()
+	reloaded.now = func() time.Time { return now }
 	if bans, total := reloaded.ListDeviceBans("", 50, 0); total != 0 || len(bans) != 0 {
 		t.Fatalf("expected 0 persisted bans after ClearDeviceBans, got total=%d bans=%+v", total, bans)
 	}

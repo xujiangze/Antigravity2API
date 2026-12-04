@@ -118,7 +118,7 @@ func (s *Service) dispatch(ctx context.Context, request antigravity.GenerateRequ
 	reconnect, reconnected := "", false
 	var last error
 	for attempts := 1; ; attempts++ {
-		lease, err := s.pool.Acquire(deadline, model.ID, session.Cascade, skip(request, tried, s.store.Enabled), s.lowerTier(model))
+		lease, err := s.pool.Acquire(deadline, model.ID, session.Cascade, skip(request, tried, s.store.Enabled), s.lowerTier(model), request.PacingExempt)
 		if err != nil && reconnect != "" && !reconnected && deadline.Err() == nil {
 			reconnected = true
 			delete(tried, reconnect)

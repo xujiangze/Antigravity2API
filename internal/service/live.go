@@ -53,7 +53,7 @@ func (s *Service) OpenLive(ctx context.Context, request antigravity.LiveRequest)
 	tried := make(map[string]bool)
 	var last error
 	for attempts := 1; ; attempts++ {
-		lease, err := s.pool.Acquire(ctx, model.ID, "", skip(antigravity.GenerateRequest{AccountID: request.AccountID, Accounts: request.Accounts}, tried, s.store.Enabled), s.lowerTier(model))
+		lease, err := s.pool.Acquire(ctx, model.ID, "", skip(antigravity.GenerateRequest{AccountID: request.AccountID, Accounts: request.Accounts}, tried, s.store.Enabled), s.lowerTier(model), false)
 		if err != nil {
 			if last != nil {
 				return nil, last

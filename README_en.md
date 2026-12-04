@@ -33,6 +33,7 @@ Turns the Agent models of Google Antigravity into OpenAI, Claude and Gemini comp
 - **Multi-account scheduling**:
   - Schedules by account priority and the Gemini, Gemini Argon (when the account has a dedicated Argon weekly bucket) and third-party quota groups, rotating within the same priority, keeping a conversation on one account, and letting selected models prefer lower-plan accounts
   - Exhausted quota cools down until reset, while rate limits, capacity errors and server errors cool down or switch accounts by reason; quota refreshes on a schedule and on demand for all accounts or a single account
+  - Quota pacing limits how fast each account spends its weekly quota per quota group inside a rolling window and stops assigning new requests near the allowance, protecting accounts from bans; on by default globally, with per-account override, off or pause
 - **Token counting**: counts input tokens locally per model family; renders GPT-OSS with the official chat template and calibrates Gemini and Claude counts against upstream usage of the same conversation
 - **Admin UI and desktop app**:
   - Web admin UI with first-run guide, dashboard, accounts, client setup, models, request records, usage and cost, in-flight requests, logs and settings; account details show available models and accounts sharing weekly quota (typically the same Google One family group)
@@ -343,6 +344,10 @@ Google rejects requests whose system prompt contains certain client identity sen
 | `FAKE_STREAM` | Buffer full result before streaming; regenerate on another account on mid-stream failure | `false` |
 | `QUOTA_REFRESH_INTERVAL` | Background quota refresh interval for all accounts (including disabled); min `1m`, `0` disables | `15m` |
 | `QUOTA_RESERVE_PERCENT` | Quota reserve percentage, 0–99 | `0` |
+| `QUOTA_PACING` | Quota pacing: once an account's weekly quota spent within one pacing window reaches the pacing allowance minus the pacing headroom, the scheduler stops assigning that quota group's new requests to it | `true` |
+| `QUOTA_PACING_WINDOW` | Pacing window length, whole hours, `1h`–`168h` | `24h` |
+| `QUOTA_PACING_PERCENT` | Pacing allowance: the share of weekly quota each quota group may spend within one pacing window, 1–100 | `20` |
+| `QUOTA_PACING_HEADROOM_PERCENT` | Pacing headroom: percentage points that trigger pacing early to cover spend not yet seen between two quota reads; must be smaller than the allowance | `2` |
 | `WEEKLY_QUOTA_WARMUP` | Start weekly quota timers automatically | `false` |
 | `LOG_LEVEL` | Log level: `debug`, `info`, `warn`, `error` | `info` |
 | `LOG_FORMAT` | Log format: `json` or `text` | `json` |
@@ -362,6 +367,7 @@ Google rejects requests whose system prompt contains certain client identity sen
 - `FIRST_EVENT_HEDGE` and `FIRST_EVENT_HEDGE_MODELS`: when the primary request stalls before the first token, sends a backup request on an idle account (another account first, otherwise a free slot on the primary account); the first to emit continues while the other is cancelled, and background Responses requests are excluded; `auto` uses each model's 24-hour first-token p95 (skipping models with fewer than 20 samples or requests whose upstream body exceeds the recent p95 size), a positive integer sets seconds, and `off` disables hedging; backup requests count against account quota
 - `NONSTREAM_KEEPALIVE`: when a non-streaming request waits over 10 seconds, sends status 200 and writes a newline every 10 seconds to keep reverse-proxy connections open
 - `QUOTA_RESERVE_PERCENT`: skips an account's quota group when its 5-hour or weekly remaining share is at or below this percentage until that window resets; `0` skips only exhausted groups
+- `QUOTA_PACING`, `QUOTA_PACING_WINDOW`, `QUOTA_PACING_PERCENT` and `QUOTA_PACING_HEADROOM_PERCENT`: quota pacing accumulates, per account and quota group, the drops in weekly remaining share inside a rolling pacing window; once the spend reaches "allowance − headroom", the scheduler stops assigning that group's new requests to the account until the window spend falls back. Other accounts keep serving, and requests get 429 with a retry time only when no account is available. Spend updates only when quota is read and pacing never triggers extra quota reads, so it is effectively blind with `QUOTA_REFRESH_INTERVAL=0`. Each account can inherit the global settings, customize them or turn pacing off in the account details, and pacing can be paused for a while; warmup requests are never paced
 - `WEEKLY_QUOTA_WARMUP`: after each automatic quota refresh, sends `Hi` from ready accounts whose weekly window has not started yet, at most once per account and quota group every 6 days
 - `LOG_MAX_TOTAL_MB`: keeps `LOG_MAX_TOTAL_MB / 10 − 1` rotated files and removes the oldest beyond that
 - `REQUEST_LOG_BODIES`: stores public request/response bodies and upstream attempt bodies of successful requests (failed upstream attempt bodies are always stored); each is truncated to 64 KiB, keeping the latest 1000 of each

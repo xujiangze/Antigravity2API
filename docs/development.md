@@ -208,9 +208,9 @@ HTTP 请求
 | `MODEL_MAPPING` | 每项以最后一个 `:` 分成别名与模型 ID，两边各去掉首尾空白 |
 | `API_KEY_ACCOUNTS` | 每项以最后一个 `:` 分成 API key 与账户，账户以 `\|` 分隔、去重 |
 | `API_KEY_NAMES` | 每项以最后一个 `:` 分成 API key 与备注名，两边各去掉首尾空白 |
-| `REQUEST_TIMEOUT`、`QUOTA_REFRESH_INTERVAL` | Go 时长，例如 `30s`、`5m`；`QUOTA_REFRESH_INTERVAL` 另接受 `0` |
-| 布尔项（`NONSTREAM_KEEPALIVE`、`FAKE_STREAM`、`WEEKLY_QUOTA_WARMUP`、`LOG_FILE`、`REQUEST_LOG_BODIES`、`ADMIN_AUTH_ENABLED`） | Go `strconv.ParseBool`，见表下 |
-| 整数项（`ACCOUNT_CONCURRENCY`、`QUOTA_RESERVE_PERCENT`、`LOG_MAX_TOTAL_MB`） | 十进制整数，其他值报错 |
+| `REQUEST_TIMEOUT`、`QUOTA_REFRESH_INTERVAL`、`QUOTA_PACING_WINDOW` | Go 时长，例如 `30s`、`5m`；`QUOTA_REFRESH_INTERVAL` 另接受 `0` |
+| 布尔项（`NONSTREAM_KEEPALIVE`、`FAKE_STREAM`、`QUOTA_PACING`、`WEEKLY_QUOTA_WARMUP`、`LOG_FILE`、`REQUEST_LOG_BODIES`、`ADMIN_AUTH_ENABLED`） | Go `strconv.ParseBool`，见表下 |
+| 整数项（`ACCOUNT_CONCURRENCY`、`QUOTA_RESERVE_PERCENT`、`QUOTA_PACING_PERCENT`、`QUOTA_PACING_HEADROOM_PERCENT`、`LOG_MAX_TOTAL_MB`） | 十进制整数，其他值报错 |
 | `MEDIA_OUTPUT`、`FIRST_EVENT_HEDGE`、`LOG_LEVEL`、`LOG_FORMAT` | 去掉首尾空白后转小写 |
 | 其他文本项 | 去掉首尾空白，大小写敏感 |
 
@@ -239,6 +239,9 @@ HTTP 请求
 | `FIRST_EVENT_HEDGE` | `off`、`auto` 或正整数秒 |
 | `QUOTA_REFRESH_INTERVAL` | 0 或不小于 `1m` |
 | `QUOTA_RESERVE_PERCENT` | 0 到 99 |
+| `QUOTA_PACING_WINDOW` | `1h` 到 `168h` 的整小时时长 |
+| `QUOTA_PACING_PERCENT` | 1 到 100 |
+| `QUOTA_PACING_HEADROOM_PERCENT` | 0 到 99，且小于 `QUOTA_PACING_PERCENT` |
 | `LOG_LEVEL` | `debug`、`info`、`warn`、`error` |
 | `LOG_FORMAT` | `json`、`text` |
 | `LOG_MAX_TOTAL_MB` | 不小于 20 |
@@ -334,6 +337,8 @@ HTTP 请求
 | `enabled` | 是否参与调度 |
 | `priority` | 调度优先级，越大越先使用，为 0 时省略 |
 | `ai_credits` | 额度用尽后继续以 Google One AI 积分生成，关闭时省略 |
+| `pacing_mode` | 额度配速模式，省略时跟随全局，`custom` 用下行的两项，`off` 关闭配速 |
+| `pacing_window`、`pacing_percent` | 自定义的配速窗口（整小时）与配速比例（百分比），`pacing_mode` 为 `custom` 时写入 |
 | `credit_balance`、`credit_minimum` | Google One AI 积分余额与最低使用余额，见表下 |
 | `added_at` | 添加时间，RFC 3339 带纳秒 |
 
@@ -406,6 +411,7 @@ HTTP 请求
 | `rejected.txt` | 从 GitHub 下载的上游拒绝句列表 |
 | `warmups.json` | 各账户各每周额度桶最近一次唤醒时间 |
 | `cooldowns.json` | 各账户未到期的冷却，服务重启后恢复 |
+| `pacing.json` | 各账户未到期的额度配速暂停，服务重启后恢复 |
 | `.updaterId` | 版本检查使用的更新器标识 |
 
 运行目录的生命周期与说明：
@@ -424,10 +430,12 @@ HTTP 请求
 | `hub/<账户>.json` | `{"conversations": <会话数>, "model": "<模型枚举>", "marketplaces": {...}}` |
 | `warmups.json` | `{"<账户>": {"<额度桶 ID>": "<RFC 3339 时间>"}}` |
 | `cooldowns.json` | `{"<账户>": {"<额度组或模型 ID>": "<RFC 3339 截止时间>"}}` |
+| `pacing.json` | `{"<账户>": "<RFC 3339 截止时间>"}` |
 
 - `catalogs/<账户>.json` 按公开目录的顺序，每项为 `fetchAvailableModels` 的条目字段加 `id`、`agent`（Agent 模型为 true，否则省略）与 `kind`（`image`、`transcription` 或 `tab`，普通条目省略，含义见协议参考“`fetchAvailableModels` 顶层字段”）；文件无法解析时跳过该账户保存的目录
 - `hub/<账户>.json` 的 `marketplaces` 按目录名保存插件市场目录缓存与刷新时间；未选定过模型时省略 `model`，无缓存时省略 `marketplaces`
 - `cooldowns.json` 为紧凑 JSON，每次冷却变化时整体重写
+- `pacing.json` 为紧凑 JSON，每次配速暂停或恢复时整体重写
 
 会话记录 `conversations/<cascade_id>.json` 为紧凑 JSON 对象：
 
@@ -498,7 +506,7 @@ HTTP 请求
 
 账户 JSON 的导出与导入：
 
-- 导出格式：JSON 数组，每项含 `email`、`refresh_token`、`label`、`proxy`、`priority`（为 0 时省略）、`enabled`、`ai_credits`（关闭时省略）、`auth_method` 与 `wif_provider`（个人账户省略）及 `device`（设备档案）；跳过缺少 token 的账户；Antigravity Manager 按 `email` 与 `refresh_token` 导入同一文件
+- 导出格式：JSON 数组，每项含 `email`、`refresh_token`、`label`、`proxy`、`priority`（为 0 时省略）、`enabled`、`ai_credits`（关闭时省略）、`pacing_mode`、`pacing_window`、`pacing_percent`（跟随全局时省略）、`auth_method` 与 `wif_provider`（个人账户省略）及 `device`（设备档案）；跳过缺少 token 的账户；Antigravity Manager 按 `email` 与 `refresh_token` 导入同一文件
 - 导入解析：在任意层级中把带 `refresh_token`、`refreshToken`（去掉 `|` 之后的项目 ID）或 `token.refresh_token` 且以 `1//` 开头的对象各作为一个账户；跳过 `platform` 不是 `antigravity` 的对象，同一 refresh token 只导入一次；整段内容不是合法 JSON 时提取文本中全部 `1//` 开头的 token。覆盖 Antigravity Manager 的导出数组与 `accounts` 对象、CLIProxyAPI 与 gcli2api 账户文件、opencode-antigravity-auth 与 antigravity-claude-proxy 的 `accounts.json` 及 sub2api 数据导出
 - 导入换取与代理：每个账户以 refresh token 换取 access token 并读取 userinfo 邮箱后写入账户库，最多并发 4 个；项中带 `proxy` 时使用它（须为 `direct` 或 `http`/`https`/`socks5` URL，否则该项失败），否则按项中 `email` 使用代理池绑定代理（代理池为空时用 `PROXY`），未成功入库的 `email` 解除绑定
 - 字段沿用：项中 `device` 带 `installation_id`（本服务导出文件）时，新账户沿用该设备档案、认证方式与 WIF provider，并写回备注名、代理、优先级、启用状态与 AI 积分设置（省略的优先级与 AI 积分按 0 与关闭写回）；其他来源只导入 token 与邮箱
@@ -676,7 +684,7 @@ HTTP 请求
 ### 选择账户
 
 1. 账户池为空时返回 503，不解析模型名；否则解析模型名（规则见协议参考“模型 ID 与思考档位”），名称只在未就绪账户保存的目录中时返回 503，都不存在时返回 404；消息见下表
-2. 候选账户：目录中有该模型、未被本次请求排除、该模型未冷却；冷却截止取额度组冷却、模型冷却与额度耗尽重置时间中最晚者
+2. 候选账户：目录中有该模型、未被本次请求排除、该模型未冷却且未配速中（见“额度配速”）；冷却截止取额度组冷却、模型冷却与额度耗尽重置时间中最晚者
 3. 没有候选时：本次请求还没有上游失败则返回 429，`Retry-After` 为该模型最早的恢复时刻；已有上游失败则返回最近一次失败，该模型的账户都在冷却时带上其中最早的恢复时刻作为 `Retry-After`
 4. 会话粘连：同一会话（会话记录的 `cascade_id`）一小时内沿用最近一次成功生成所用的账户，该账户在候选中且有空闲槽位时直接使用，否则按第 5、6 步改选；生成正常结束时把会话绑定到该次尝试的账户，备用请求胜出时绑定备用请求的账户，会话已绑定到更晚开始的成功尝试时不改动；选中绑定的账户时有效期顺延为一小时；粘连每分钟清理一次过期项
 5. 在有空闲槽位的候选中取 `priority` 最大的一组；模型在 `PREFER_LOWER_TIER_MODELS` 中（按目录 ID 或去掉 `-low`、`-medium`、`-high`、`-xhigh` 后缀的族 ID 匹配）时，再取其中套餐等级最低的一组。套餐等级按 `paid_tier`，没有时按 `tier`：ID 含 `ultra` 为 Ultra，含 `pro` 为 Pro，其余为 Free
@@ -700,6 +708,29 @@ HTTP 请求
 - Live 会话按模型类型占用并发槽位：语音转写模型在整个会话期间占用槽位，语音 Agent 模型打开会话后立即释放槽位
 
 单账户并发上限为 `ACCOUNT_CONCURRENCY`，调度策略为 `ROUTING_STRATEGY`，额度保留比例为 `QUOTA_RESERVE_PERCENT`，每个请求读取当前值。开启 AI 积分超额使用的账户发出的 agent 请求，信封带 `enabledCreditTypes: ["GOOGLE_ONE_AI"]`（见协议参考）。
+
+### 额度配速
+
+额度配速（Quota Pacing）限制账户花费额度的速度，防止账户因短时间消耗过多额度被上游封禁；取舍见 [ADR 0004](adr/0004-per-account-quota-pacing.md)。
+
+- 计量：按账户、按额度组累计滚动配速窗口内的“窗口内花费”，即每周额度剩余比例的下降量。每次额度读取时，每周桶的剩余比例比上次读到的低就记一条下降（时刻为读取时刻，数量为差值）；不低于时只把本次读数作为新基线，周额度重置或补额不记负数，重置前的下降仍留在窗口内。下降记录保留 7 天。服务启动时重放账本中最近 7 天的额度快照以重建窗口内花费，账户已有读数后不再重放
+- 判定：窗口内花费不低于「配速比例 − 配速提前量」时该额度组进入配速中，选账户时与冷却同样跳过，直到最早的下降滑出窗口、花费落到界线之下，预计恢复时刻即那一刻。配速中不是账户状态，账户仍为 `ready`。配速只消费现有的额度读取（定时刷新、手动刷新、额度耗尽后的补读与首次生成后的读取），不额外读取额度，因此滞后最长一个 `QUOTA_REFRESH_INTERVAL`，提前量用来盖住这段看不到的消耗
+- 设置：全局 `QUOTA_PACING`（默认开）、`QUOTA_PACING_WINDOW`（默认 `24h`，整小时）、`QUOTA_PACING_PERCENT`（默认 20）与 `QUOTA_PACING_HEADROOM_PERCENT`（默认 2，必须小于配速比例）；每个账户可在详情中继承全局、自定义窗口与比例或关闭，设置写入 `account.json` 的 `pacing_mode`、`pacing_window`、`pacing_percent` 并随账户导入导出。生效界线为配速比例减提前量，提前量最多为配速比例减 1；自定义的窗口或比例无效时按跟随全局处理；没有每周桶（或每周桶尚未开始计时）的额度组不配速
+- 不受限的流量：预热（自动唤醒与手动预热）不看配速。指定账户的请求（`X-Antigravity-Account-Id` 与 API key 绑定）在该账户配速中时得到 429 与 `Retry-After`，不改派到其他账户；备用请求与开启 AI 积分超额使用的账户不豁免；进行中的请求照常完成，粘连该账户的会话借用其他账户
+- 全部不可用：某模型的账户都配速中时返回 429，`Retry-After` 为最早的恢复时刻，消息为 `模型 <ID> 的账户均在配速中，最早恢复时间 <时间>`，与冷却并存时为 `均在冷却或配速中`；只因配速失败的请求在请求账本中的 `error_code` 为 `QUOTA_PACED`
+- 暂停：`POST /api/accounts/{id}/pacing/pause` 按账户暂停配速 1 分钟到 7 天，期间该账户所有额度组照常调度、花费照常累计，到期后仍达界线则回到配速中；`DELETE` 立即恢复。暂停截止时间保存在 `RUNTIME_DIR/pacing.json`
+- 容错：额度读取失败时沿用最后一次算出的窗口内花费，读数超过两个刷新间隔（自动刷新关闭时为 30 分钟）没有更新时账户的 `pacing.stale` 为真；`QUOTA_REFRESH_INTERVAL` 为 `0` 时配速只能靠手动刷新更新，基本失效
+
+账户的 `pacing` 字段：
+
+| 字段 | 含义 |
+| --- | --- |
+| `enabled` | 配速对该账户生效（全局开启且账户未关闭） |
+| `mode` | `inherit`、`custom` 或 `off` |
+| `window_hours`、`percent`、`headroom_percent` | 生效的配速窗口小时数、配速比例与全局配速提前量 |
+| `paused_until` | 尚未到期的暂停截止时间，未暂停时省略 |
+| `stale` | 额度读数已过期，窗口内花费可能偏低 |
+| `groups` | 以额度组为键（`gemini`、`3p`、`gemini-argon-wtu`），每项含 `spend`（窗口内花费）、`limit`（配速界线）、`paced`（是否配速中）与配速中时的 `until`（预计恢复时刻），都是 0–1 的比例 |
 
 ### 失败与换号
 
@@ -817,7 +848,7 @@ HTTP 请求
 | `GET /api/paths/places` | 服务所在电脑上的下载、桌面、文档与主文件夹 |
 | `POST /api/paths/reveal` | 在服务所在电脑的文件管理器中显示文件 |
 | `GET /api/accounts` | 全部账户 |
-| `PATCH /api/accounts/{id}` | 启用、停用，设置账户代理、优先级、备注名或 AI 积分超额使用 |
+| `PATCH /api/accounts/{id}` | 启用、停用，设置账户代理、优先级、备注名、AI 积分超额使用或额度配速 |
 | `DELETE /api/accounts/{id}` | 删除账户目录 |
 | `POST /api/accounts/{id}/verify` | 重新初始化 `error` 状态的账户 |
 | `POST /api/accounts/import` | 导入本机官方客户端账户 |
@@ -829,6 +860,8 @@ HTTP 请求
 | `POST /api/accounts/{id}/switch` | 把账户写入本机官方客户端并重新启动它 |
 | `POST /api/accounts/{id}/quota` | 读取该账户的额度并返回账户 |
 | `DELETE /api/accounts/{id}/cooldowns/{scope}` | 清除该账户在一个额度组或模型上的冷却并返回账户，下一次请求即可调度该账户 |
+| `POST /api/accounts/{id}/pacing/pause` | 暂停该账户的额度配速若干分钟并返回账户，账户未开启配速时返回 409 |
+| `DELETE /api/accounts/{id}/pacing/pause` | 结束该账户的额度配速暂停并返回账户 |
 | `POST /api/accounts/refresh` | 同步刷新账户池并读取全部账户的额度 |
 | `GET /api/warmup` | 预热对话框的模型：全部账户（含停用账户）上一次目录中的对话模型，各额度组默认选中的模型 |
 | `POST /api/warmup` | 对一个账户与模型手动预热，返回结果与额度变化 |
@@ -874,7 +907,7 @@ HTTP 请求
 | `GET /api/paths/places` | — | `{"places":[{"name","path"}]}` | — |
 | `POST /api/paths/reveal` | `{"path"}` | 204 | 400 `invalid_request`，403 `reveal_remote`，404 `file_not_found`，500 `reveal_failed` |
 | `GET /api/accounts` | — | `{"accounts":[账户]}` | — |
-| `PATCH /api/accounts/{id}` | 见“账户与登录” | 账户 | 400 `invalid_request`、`invalid_proxy`，404 `account_not_found`，500 `account_update_failed` |
+| `PATCH /api/accounts/{id}` | 见“账户与登录” | 账户 | 400 `invalid_request`、`invalid_proxy`、`invalid_pacing`，404 `account_not_found`，500 `account_update_failed` |
 | `DELETE /api/accounts/{id}` | — | 204 | 404 `account_not_found`，500 `account_delete_failed` |
 | `POST /api/accounts/{id}/verify` | — | 账户 | 404 `account_not_found`，409 `account_not_verifiable`，502 `account_verify_failed` |
 | `POST /api/accounts/import` | — | `{"accounts":["<邮箱>"]}` | 502 `import_failed` |
@@ -886,6 +919,8 @@ HTTP 请求
 | `POST /api/accounts/{id}/switch` | — | `{"account":"<邮箱>"}` | 404 `account_not_found`，502 `switch_failed` |
 | `POST /api/accounts/{id}/quota` | — | 账户 | 404 `account_not_found`，502 `quota_refresh_failed` |
 | `DELETE /api/accounts/{id}/cooldowns/{scope}` | — | 账户 | 404 `cooldown_not_found` |
+| `POST /api/accounts/{id}/pacing/pause` | `{"minutes": 1–10080}` | 账户 | 400 `invalid_request`，404 `account_not_found`，409 `pacing_disabled` |
+| `DELETE /api/accounts/{id}/pacing/pause` | — | 账户 | 404 `account_not_found` |
 | `POST /api/accounts/refresh` | — | `{"accounts":[账户],"failed":{"<邮箱>":"<原因>"}}` | — |
 | `GET /api/warmup` | — | `{"models":[公开模型对象]}`（默认项带 `"warmup":true`） | — |
 | `POST /api/warmup` | `{"account","model"}` | `{"account","model","quota_group","ok","duration_ms","error","request","before","after"}` | 400 `invalid_request` |
@@ -955,6 +990,7 @@ HTTP 请求
 | `active` | 进行中请求数 |
 | `error`、`verify_url` | 停止调度的原因、验证链接 |
 | `cooldown` | 冷却中的额度组或模型 ID 到截止时间 |
+| `pacing` | 额度配速状态，见“额度配速” |
 | `quota`、`quota_at` | 最近一次读到的额度桶数组及读取时间（未读取时 `[]` 并省略 `quota_at`） |
 | `shared` | 按额度组列出同一共享额度池的其他就绪账户，形状见“共享额度池” |
 | `family` | 同一家庭群组的其他账户，见“家庭群组” |
@@ -962,7 +998,7 @@ HTTP 请求
 
 - `quota` 每项含 `bucket_id`、`window`、`remaining_fraction`、`reset_time`
 
-`PATCH /api/accounts/{id}` 接受 `{"enabled": bool, "proxy": "<URL>", "priority": int, "label": "<备注名>", "ai_credits": bool}` 中的任意几项，`proxy` 去掉首尾空白后为空串时跟随全局，为 `direct` 时直连，其余须为带主机的 `http`、`https` 或 `socks5` URL，否则返回 400 `invalid_proxy`；`label` 去掉首尾空白后保存，为空时清除；保存后后台刷新账户池，代理变化的账户重新初始化。
+`PATCH /api/accounts/{id}` 接受 `{"enabled": bool, "proxy": "<URL>", "priority": int, "label": "<备注名>", "ai_credits": bool, "pacing": {"mode": "inherit|custom|off", "window_hours": int, "percent": int}}` 中的任意几项，`proxy` 去掉首尾空白后为空串时跟随全局，为 `direct` 时直连，其余须为带主机的 `http`、`https` 或 `socks5` URL，否则返回 400 `invalid_proxy`；`label` 去掉首尾空白后保存，为空时清除；`pacing` 给出时整体替换账户的配速设置，`inherit` 与 `off` 忽略另外两项，`custom` 要求 `window_hours` 为 1–168 的整数、`percent` 为 1–100 的整数且大于当前的 `QUOTA_PACING_HEADROOM_PERCENT`，否则返回 400 `invalid_pacing`；保存后后台刷新账户池，代理变化的账户重新初始化。
 
 管理端登录：
 
@@ -1088,7 +1124,7 @@ HTTP 请求
 | 接入 | OpenAI、Anthropic 与 Gemini 兼容接口的 base URL（OpenAI 兼容含 Chat 与 Responses 两个协议）、能力与示例、API key 管理、客户端配置片段 |
 | 模型 | 额度组、上下文与输出上限、思考档位、可用账户数、模型映射（可编辑） |
 | 请求 | 进行中请求（可停止，显示当前阶段）、请求记录、用量、日志（上方列出进行中请求） |
-| 设置 | 服务、网络、系统提示（各档位原文、`custom` 模板编辑、上游拒绝句列表与 `REJECTED_RULES`）、调度（含低套餐优先模型、额度保留比例、周额度唤醒与模型映射入口）、日志、远程访问、关于 |
+| 设置 | 服务、网络、系统提示（各档位原文、`custom` 模板编辑、上游拒绝句列表与 `REJECTED_RULES`）、调度（含低套餐优先模型、额度保留比例、额度配速、周额度唤醒与模型映射入口）、日志、远程访问、关于 |
 
 各页面的组成：
 
@@ -1108,7 +1144,7 @@ HTTP 请求
 | 用量 | 统计条 | 请求、缓存命中率、token、耗时、费用 |
 | 用量 | 趋势与分项 | 用量趋势图与分项表 |
 
-- 账户详情：额度与刷新、各项冷却的截止时间与“清除冷却”按钮（`DELETE /api/accounts/{id}/cooldowns/{scope}`）、调度优先级、备注名、AI 积分超额使用、近 30 天用量、资料（套餐、AI 积分余额与使用积分所需的最低余额、项目、代理、添加时间、access token 到期）、设备档案；操作为重新初始化账户、代理、参与调度、导出 JSON、删除、切换到官方客户端
+- 账户详情：额度与刷新、各项冷却的截止时间与“清除冷却”按钮（`DELETE /api/accounts/{id}/cooldowns/{scope}`）、额度配速（继承全局 / 自定义 / 关闭 三选一，自定义时填窗口小时数与比例；生效设置；各额度组的窗口内花费、配速界线与配速中的预计恢复时刻；按 30 分钟 / 1 小时 / 4 小时 / 24 小时暂停配速与恢复配速；读数过期时提示）、调度优先级、备注名、AI 积分超额使用、近 30 天用量、资料（套餐、AI 积分余额与使用积分所需的最低余额、项目、代理、添加时间、access token 到期）、设备档案；操作为重新初始化账户、代理、参与调度、导出 JSON、删除、切换到官方客户端
 - 模型映射子页面（`/models/mapping`）：目标模型的下拉为目录中不是别名的模型，可增删行；保存时以 `PATCH /api/settings` 只提交 `MODEL_MAPPING`；别名须非空、不含逗号、不重复，目标模型必选
 - 进行中：只在有进行中请求时显示，数据来自事件流；列为时间与协议、模型与当前阶段、账户、已用时、“停止”（`POST /api/requests/{id}/cancel`）；当前阶段为该请求最近一条 `request.progress` 日志首行去掉“模型=”一项，各项以中点相连；事件流的初始快照到达前请求页显示加载
 - 日志页的实时日志上方每个进行中请求一行：模型、账户、已运行时长、当前阶段与“查看请求”
@@ -1152,7 +1188,7 @@ HTTP 请求
 | 服务 `service` | `LISTEN`、`AUTH_DIR`（带文件夹选择器）、`RUNTIME_DIR`（带文件夹选择器）、API key（链接到接入页）、`MEDIA_OUTPUT`、`MEDIA_BASE_URL` |
 | 网络 `network` | `PROXY`（每行一个）与代理池状态 |
 | 系统提示 `prompt` | `SYSTEM_PROMPT`、原文预览、`SYSTEM_PROMPT_TEMPLATE`、`SYSTEM_PROMPT_USER_TEMPLATE`、上游拒绝句列表状态（立即更新、查看列表）、`REJECTED_RULES` |
-| 调度 `scheduling` | `ROUTING_STRATEGY`、`PREFER_LOWER_TIER_MODELS`、`ACCOUNT_CONCURRENCY`、`REQUEST_TIMEOUT`、`FIRST_EVENT_HEDGE`、`FIRST_EVENT_HEDGE_MODELS`、`NONSTREAM_KEEPALIVE`、`FAKE_STREAM`、`QUOTA_REFRESH_INTERVAL`、`QUOTA_RESERVE_PERCENT`、`WEEKLY_QUOTA_WARMUP`、模型映射（链接到 `/models/mapping`） |
+| 调度 `scheduling` | `ROUTING_STRATEGY`、`PREFER_LOWER_TIER_MODELS`、`ACCOUNT_CONCURRENCY`、`REQUEST_TIMEOUT`、`FIRST_EVENT_HEDGE`、`FIRST_EVENT_HEDGE_MODELS`、`NONSTREAM_KEEPALIVE`、`FAKE_STREAM`、`QUOTA_REFRESH_INTERVAL`、`QUOTA_RESERVE_PERCENT`、`QUOTA_PACING`、`QUOTA_PACING_WINDOW`、`QUOTA_PACING_PERCENT`、`QUOTA_PACING_HEADROOM_PERCENT`、`WEEKLY_QUOTA_WARMUP`、模型映射（链接到 `/models/mapping`） |
 | 日志 `logging` | `LOG_LEVEL`、`LOG_FORMAT`、`LOG_FILE`、`LOG_MAX_TOTAL_MB`、`REQUEST_LOG_BODIES` |
 | 远程访问 `remote` | `ADMIN_AUTH_ENABLED`、`ADMIN_USERNAME`、`ADMIN_PASSWORD`（已设置时输入框为空并显示占位） |
 | 关于 `about` | 版本与在线更新、宿主、监听地址、API 地址、启动时间、模拟的客户端版本与官方最新版本、许可证、主页、发行页 |
@@ -1161,6 +1197,8 @@ HTTP 请求
 | --- | --- | --- |
 | `ACCOUNT_CONCURRENCY` | 1–64 | 正整数 |
 | `QUOTA_RESERVE_PERCENT` | 0–99 | 0–99 的整数 |
+| `QUOTA_PACING_PERCENT` | 1–100 | 1–100 的整数 |
+| `QUOTA_PACING_HEADROOM_PERCENT` | 0–99 | 0–99 的整数，且小于 `QUOTA_PACING_PERCENT` |
 | `LOG_MAX_TOTAL_MB` | 20–100000 | 不小于 20 的整数 |
 
 - 内置三档的说明带模板规模：全保留档为官方段数与模板字符数，中等与激进档为模板字符数（取整到百位），取自 `GET /api/prompt/templates`
@@ -1171,7 +1209,7 @@ HTTP 请求
 - `.env` 中有取值无效的项时，设置页顶部列出配置项、原值与原因；进程环境变量决定的项带“环境变量”标签（悬停显示变量名）并停用控件
 - 加减按钮到达范围端点时停用；输入框直接键入的值不受按钮范围限制，按“可提交的值”校验，与服务端一致
 - `FIRST_EVENT_HEDGE` 为关闭、自动与自定义三选一，自定义时显示秒数输入框（加减按钮范围 1–3600）；切到自定义时填入 `GET /api/first-event-latency` 中样本最多模型的 p95 向上取整秒数（无样本时填 60），下方显示该模型近期 p95 作参考；`FIRST_EVENT_HEDGE_MODELS` 与 `PREFER_LOWER_TIER_MODELS` 均以开关逐个勾选模型
-- `REQUEST_TIMEOUT` 与 `QUOTA_REFRESH_INTERVAL` 为数值加单位（秒、分钟、小时）：打开时整小时用小时、整分钟用分钟、其余用秒，切换单位只换算显示数值（保留 6 位有效数字），改动数值后写入；保存为 Go 时长（如 `30s`、`5m`），0 保存为 `0`
+- `REQUEST_TIMEOUT` 与 `QUOTA_REFRESH_INTERVAL` 为数值加单位（秒、分钟、小时）：打开时整小时用小时、整分钟用分钟、其余用秒，切换单位只换算显示数值（保留 6 位有效数字），改动数值后写入；保存为 Go 时长（如 `30s`、`5m`），0 保存为 `0`；`QUOTA_PACING_WINDOW` 同为数值加单位的时长输入，但只有整小时（1h–168h）才能保存，保存为如 `24h`。`QUOTA_REFRESH_INTERVAL` 为 `0` 时额度配速各项下方提示配速只能靠手动刷新更新
 
 #### 路由与登录
 

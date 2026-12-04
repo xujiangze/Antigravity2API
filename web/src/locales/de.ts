@@ -173,6 +173,53 @@ export const messages: Catalog = {
     prioritySaved: 'Priorität von {email} auf {priority} gesetzt',
     priorityFailed: 'Priorität von {email} konnte nicht gespeichert werden: {message}',
     priorityTag: 'Priorität {priority}',
+    pacingTag: 'In Taktung',
+    pacingPausedTag: 'Taktung pausiert',
+    pacingReason: '{group} in Taktung, wieder frei {time}',
+    pacingPausedReason: 'Taktung pausiert bis {time}',
+    pacing: 'Kontingent-Taktung',
+    pacingHint:
+      'Wenn das Wochenkontingent, das ein Konto innerhalb eines Taktungsfensters verbraucht, „Taktungsanteil − Taktungsvorlauf“ erreicht, teilt die Zuteilung diesem Konto keine neuen Anfragen der Modelle dieser Kontingentgruppe mehr zu, bis der Verbrauch im Fenster wieder sinkt.',
+    pacingStale:
+      'Die Kontingentdaten sind veraltet; der Verbrauch im Fenster kann zu niedrig angezeigt sein.',
+    pacingMode: 'Modus',
+    pacingInherit: 'Globale Einstellungen übernehmen',
+    pacingCustom: 'Benutzerdefiniert',
+    pacingOff: 'Aus',
+    pacingWindow: 'Taktungsfenster (Stunden)',
+    pacingWindowDecrease: 'Taktungsfenster verkürzen',
+    pacingWindowIncrease: 'Taktungsfenster verlängern',
+    pacingMin: 'Der Mindestwert ist {min}',
+    pacingMax: 'Der Höchstwert ist {max}',
+    pacingWindowInvalid: 'Geben Sie eine ganze Zahl von 1 bis 168 ein',
+    pacingPercent: 'Taktungsanteil (%)',
+    pacingPercentDecrease: 'Taktungsanteil senken',
+    pacingPercentIncrease: 'Taktungsanteil erhöhen',
+    pacingPercentMin: 'Muss größer als der Taktungsvorlauf {headroom} sein',
+    pacingPercentInvalid:
+      'Geben Sie eine ganze Zahl größer als der Taktungsvorlauf {headroom} und höchstens 100 ein',
+    pacingSave: 'Speichern',
+    pacingUnchanged: 'Die Taktungseinstellungen wurden nicht geändert',
+    pacingSaved: 'Modus der Kontingent-Taktung von {email} auf „{mode}“ gestellt',
+    pacingFailed: 'Kontingent-Taktung von {email} konnte nicht gespeichert werden: {message}',
+    pacingEffective: 'Gültige Einstellungen',
+    pacingEffectiveValue: '{window} / {percent}, Vorlauf {headroom}',
+    pacingInherited: 'Globale Einstellungen übernommen: {setting}',
+    pacingRecover: 'Wieder frei {time}',
+    pacingPause: 'Pause',
+    pacingPauseFor: 'Pausendauer',
+    pacingMinutes: '{minutes} Min.',
+    pacingHours: '{hours} Std.',
+    pacingPauseAction: 'Taktung pausieren',
+    pacingPauseTitle: 'Kontingent-Taktung von {email} pausieren',
+    pacingPauseDescription:
+      'Pausiert die Kontingent-Taktung dieses Kontos für {duration}. Die Zuteilung weist dem Konto weiterhin Anfragen zu und der Verbrauch im Fenster läuft weiter; erreicht er am Ende der Pause weiterhin die Taktungsgrenze, ist das Konto wieder in Taktung.',
+    pacingPaused: 'Kontingent-Taktung von {email} pausiert',
+    pacingPauseFailed: 'Kontingent-Taktung von {email} konnte nicht pausiert werden: {message}',
+    pacingPausedUntil: 'Pausiert bis {time}',
+    pacingResume: 'Taktung fortsetzen',
+    pacingResumed: 'Kontingent-Taktung von {email} fortgesetzt',
+    pacingResumeFailed: 'Kontingent-Taktung von {email} konnte nicht fortgesetzt werden: {message}',
     label: 'Bezeichnung',
     labelHint: 'Erscheint nur in der Konsole und im Infobereich, um Konten auseinanderzuhalten.',
     labelPlaceholder: 'Zum Beispiel Arbeit',
@@ -747,6 +794,10 @@ export const messages: Catalog = {
     weekly: 'Woche',
     remaining: '{percent} übrig',
     resetAt: 'Zurücksetzung am {time}',
+    pacingSpent:
+      'Verbrauch im Taktungsfenster {window}: {spend} des Wochenkontingents bei einem Taktungsanteil von {percent}; neue Anfragen werden kurz vor Erreichen des Anteils nicht mehr zugeteilt',
+    pacingPaced:
+      'Verbrauch im Taktungsfenster {window}: {spend} des Wochenkontingents bei einem Taktungsanteil von {percent}; jetzt in Taktung, wieder frei {time}',
   },
   quotaHistory: {
     title: 'Kontingentverlauf',
@@ -767,6 +818,7 @@ export const messages: Catalog = {
     failCapacity:
       'Google hat für dieses Modell gerade keine Kapazität; später erneut versuchen oder ein anderes Modell wählen',
     failQuota: 'Das Kontingent des Kontos ist aufgebraucht; nach dem Zurücksetzen wieder nutzbar',
+    failPaced: 'Das Konto ist in Taktung; nach der Wiederherstellung wieder nutzbar',
     failVerify: 'Das Konto muss zuerst bei Google verifiziert werden',
     failRejected:
       'Upstream hat den Anfrageinhalt abgelehnt, meist wegen eines Satzes im Systemprompt; kein Kontingentproblem',
@@ -1094,6 +1146,20 @@ export const messages: Catalog = {
     quotaReserve: 'Kontingentreserve (%)',
     quotaReserveHint:
       'Liegt der verbleibende Anteil im 5-Stunden- oder Wochenfenster einer Kontingentgruppe eines Kontos bei oder unter diesem Prozentsatz, überspringt die Zuteilung diese Gruppe bis zum Zurücksetzen des Fensters. Bei 0 werden nur aufgebrauchte Gruppen übersprungen, und Konten mit Überziehung mit KI-Credits laufen nach Aufbrauchen des Kontingents mit Credits weiter.',
+    pacing: 'Kontingent-Taktung',
+    pacingHint:
+      'Wenn das Wochenkontingent, das ein Konto innerhalb eines Taktungsfensters verbraucht, „Taktungsanteil − Taktungsvorlauf“ erreicht, teilt die Zuteilung diesem Konto keine neuen Anfragen der Modelle dieser Kontingentgruppe mehr zu, bis der Verbrauch im Fenster wieder sinkt. Lässt sich pro Konto in den Kontodetails übersteuern oder abschalten.',
+    pacingWindow: 'Taktungsfenster',
+    pacingWindowHint:
+      'Die rollierende Zeitspanne, über die der Kontingentverbrauch gezählt wird, ganze Stunden von 1h bis 168h.',
+    pacingPercent: 'Taktungsanteil (%)',
+    pacingPercentHint:
+      'Der Anteil des Wochenkontingents, den jede Kontingentgruppe höchstens innerhalb eines Taktungsfensters verbrauchen darf.',
+    pacingHeadroom: 'Taktungsvorlauf (%)',
+    pacingHeadroomHint:
+      'Kontingent wird nur bei jeder Aktualisierung gelesen; der Verbrauch zwischen zwei Aktualisierungen bleibt unsichtbar. Der Vorlauf deckt diesen Teil ab, je größer er ist, desto konservativer.',
+    pacingRefreshOff:
+      'Die automatische Kontingentaktualisierung ist aus; die Taktung wird nur per manueller Aktualisierung aktuell und wirkt kaum.',
     warmup: 'Wochenkontingent anstoßen',
     warmupHint:
       'Nach jeder automatischen Kontingentaktualisierung sendet jedes bereite Konto, dessen Wochenfenster noch nicht läuft, ein „Hi“, damit die Wochenzählung beginnt. Höchstens einmal pro Konto und Kontingentgruppe alle 6 Tage.',
@@ -1147,6 +1213,10 @@ export const messages: Catalog = {
     errMediaBase:
       'Geben Sie eine Adresse ein, die mit http:// oder https:// beginnt, oder lassen Sie das Feld leer.',
     errHedge: 'Geben Sie eine ganze Zahl an Sekunden ab 1 ein.',
+    errPacingWindow: 'Geben Sie eine Dauer in ganzen Stunden von 1h bis 168h ein.',
+    errPacingPercent: 'Geben Sie eine ganze Zahl von 1 bis 100 ein.',
+    errPacingHeadroom: 'Geben Sie eine ganze Zahl von 0 bis 99 ein.',
+    errPacingHeadroomBelow: 'Der Taktungsvorlauf muss kleiner als der Taktungsanteil sein.',
     adminDisabled: 'Aktivieren Sie „Anmeldung für Fernzugriff verlangen“, um dies zu ändern',
     logTotalDisabled: 'Aktivieren Sie „Protokolldateien schreiben“, um dies zu ändern',
     minReason: 'Der Mindestwert ist {min}',

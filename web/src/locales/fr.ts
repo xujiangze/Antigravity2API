@@ -173,6 +173,53 @@ export const messages: Catalog = {
     prioritySaved: 'Priorité de {email} définie sur {priority}',
     priorityFailed: 'Impossible d’enregistrer la priorité de {email} : {message}',
     priorityTag: 'Priorité {priority}',
+    pacingTag: 'En cadencement',
+    pacingPausedTag: 'Cadencement suspendu',
+    pacingReason: '{group} en cadencement, reprise {time}',
+    pacingPausedReason: 'Cadencement suspendu jusqu’à {time}',
+    pacing: 'Cadencement du quota',
+    pacingHint:
+      'Lorsque le quota hebdomadaire consommé par un compte sur une fenêtre de cadencement atteint « part de cadencement − marge de cadencement », la planification cesse d’attribuer à ce compte les nouvelles requêtes des modèles de ce groupe de quota, jusqu’à ce que la dépense de la fenêtre redescende.',
+    pacingStale:
+      'Les données de quota sont périmées ; la dépense de la fenêtre peut être sous-estimée.',
+    pacingMode: 'Mode',
+    pacingInherit: 'Hériter du réglage global',
+    pacingCustom: 'Personnalisé',
+    pacingOff: 'Désactivé',
+    pacingWindow: 'Fenêtre de cadencement (heures)',
+    pacingWindowDecrease: 'Réduire la fenêtre de cadencement',
+    pacingWindowIncrease: 'Allonger la fenêtre de cadencement',
+    pacingMin: 'Le minimum est {min}',
+    pacingMax: 'Le maximum est {max}',
+    pacingWindowInvalid: 'Saisissez un nombre entier de 1 à 168',
+    pacingPercent: 'Part de cadencement (%)',
+    pacingPercentDecrease: 'Baisser la part de cadencement',
+    pacingPercentIncrease: 'Augmenter la part de cadencement',
+    pacingPercentMin: 'Doit être supérieure à la marge de cadencement {headroom}',
+    pacingPercentInvalid:
+      'Saisissez un nombre entier supérieur à la marge de cadencement {headroom} et au plus égal à 100',
+    pacingSave: 'Enregistrer',
+    pacingUnchanged: 'Les réglages de cadencement n’ont pas changé',
+    pacingSaved: 'Mode de cadencement du quota de {email} réglé sur « {mode} »',
+    pacingFailed: 'Impossible d’enregistrer le cadencement du quota de {email} : {message}',
+    pacingEffective: 'Réglages appliqués',
+    pacingEffectiveValue: '{window} / {percent}, marge {headroom}',
+    pacingInherited: 'Hérite du réglage global : {setting}',
+    pacingRecover: 'Reprise {time}',
+    pacingPause: 'Suspension',
+    pacingPauseFor: 'Durée de suspension',
+    pacingMinutes: '{minutes} min',
+    pacingHours: '{hours} h',
+    pacingPauseAction: 'Suspendre le cadencement',
+    pacingPauseTitle: 'Suspendre le cadencement du quota de {email}',
+    pacingPauseDescription:
+      'Suspend le cadencement du quota de ce compte pendant {duration}. La planification continue d’attribuer des requêtes au compte et la dépense de la fenêtre continue de s’accumuler ; si elle atteint encore la limite de cadencement à la fin de la suspension, le compte repasse en cadencement.',
+    pacingPaused: 'Cadencement du quota de {email} suspendu',
+    pacingPauseFailed: 'Impossible de suspendre le cadencement du quota de {email} : {message}',
+    pacingPausedUntil: 'Suspendu jusqu’à {time}',
+    pacingResume: 'Reprendre le cadencement',
+    pacingResumed: 'Cadencement du quota de {email} repris',
+    pacingResumeFailed: 'Impossible de reprendre le cadencement du quota de {email} : {message}',
     label: 'Libellé',
     labelHint:
       'Affiché uniquement dans la console et la zone de notification pour distinguer les comptes.',
@@ -751,6 +798,10 @@ export const messages: Catalog = {
     weekly: 'Hebdo',
     remaining: '{percent} restants',
     resetAt: 'Réinitialisation {time}',
+    pacingSpent:
+      'Dépense sur la fenêtre de cadencement {window} : {spend} du quota hebdomadaire pour une part de cadencement de {percent} ; les nouvelles requêtes cessent juste avant d’atteindre la part',
+    pacingPaced:
+      'Dépense sur la fenêtre de cadencement {window} : {spend} du quota hebdomadaire pour une part de cadencement de {percent} ; désormais en cadencement, reprise {time}',
   },
   quotaHistory: {
     title: 'Évolution du quota',
@@ -771,6 +822,7 @@ export const messages: Catalog = {
     failCapacity:
       'Google n’a pas de capacité pour ce modèle pour le moment ; réessayez plus tard ou changez de modèle',
     failQuota: 'Le quota du compte est épuisé ; il redevient utilisable après la réinitialisation',
+    failPaced: 'Le compte est en cadencement ; il redevient utilisable une fois repris',
     failVerify: 'Le compte doit d’abord être vérifié auprès de Google',
     failRejected:
       'L’amont a refusé le contenu de la requête, souvent à cause d’une phrase de l’invite système ; ce n’est pas un problème de quota',
@@ -1098,6 +1150,20 @@ export const messages: Catalog = {
     quotaReserve: 'Réserve de quota (%)',
     quotaReserveHint:
       'Quand la part restante sur 5 heures ou sur la semaine d’un groupe de quota d’un compte est inférieure ou égale à ce pourcentage, la planification ignore ce groupe jusqu’à la réinitialisation de la fenêtre. À 0, seuls les groupes épuisés sont ignorés, et les comptes avec dépassement en crédits IA continuent sur leurs crédits une fois le quota épuisé.',
+    pacing: 'Cadencement du quota',
+    pacingHint:
+      'Lorsque le quota hebdomadaire consommé par un compte sur une fenêtre de cadencement atteint « part de cadencement − marge de cadencement », la planification cesse d’attribuer à ce compte les nouvelles requêtes des modèles de ce groupe de quota, jusqu’à ce que la dépense de la fenêtre redescende. Peut être remplacé ou désactivé par compte dans le détail du compte.',
+    pacingWindow: 'Fenêtre de cadencement',
+    pacingWindowHint:
+      'Durée glissante sur laquelle la dépense de quota est comptée, en heures entières de 1h à 168h.',
+    pacingPercent: 'Part de cadencement (%)',
+    pacingPercentHint:
+      'Part maximale du quota hebdomadaire que chaque groupe de quota peut consommer sur une fenêtre de cadencement.',
+    pacingHeadroom: 'Marge de cadencement (%)',
+    pacingHeadroomHint:
+      'Le quota n’est lu qu’à chaque actualisation : la dépense entre deux actualisations est invisible. La marge couvre cette part ; plus elle est grande, plus le cadencement est prudent.',
+    pacingRefreshOff:
+      'L’actualisation automatique du quota est désactivée : le cadencement ne se met à jour que lors des actualisations manuelles et est largement inefficace.',
     warmup: 'Amorçage du quota hebdomadaire',
     warmupHint:
       'Après chaque actualisation automatique du quota, envoie « Hi » depuis chaque compte prêt dont la fenêtre hebdomadaire n’a pas commencé, pour lancer le décompte hebdomadaire. Au plus une fois tous les 6 jours par compte et par groupe de quota.',
@@ -1151,6 +1217,11 @@ export const messages: Catalog = {
     errAdminPassword: 'La connexion à distance exige un mot de passe.',
     errMediaBase: 'Saisissez une adresse commençant par http:// ou https://, ou laissez vide.',
     errHedge: 'Saisissez un nombre entier de secondes, 1 ou plus.',
+    errPacingWindow: 'Saisissez une durée en heures entières, de 1h à 168h.',
+    errPacingPercent: 'Saisissez un nombre entier de 1 à 100.',
+    errPacingHeadroom: 'Saisissez un nombre entier de 0 à 99.',
+    errPacingHeadroomBelow:
+      'La marge de cadencement doit être inférieure à la part de cadencement.',
     adminDisabled: 'Activez « Connexion requise pour l’accès à distance » pour modifier ce champ',
     logTotalDisabled: 'Activez « Écrire les fichiers journaux » pour modifier ce champ',
     minReason: 'Le minimum est {min}',

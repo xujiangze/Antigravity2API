@@ -53,6 +53,8 @@ type AccountStatus struct {
 	QuotaAt time.Time `json:"quota_at,omitzero"`
 	// Shared 按额度组列出与该账户共享额度池的其他就绪账户，家庭方案的成员共享额度池并一起冷却
 	Shared map[string][]string `json:"shared,omitempty"`
+	// Pacing 是额度配速状态：生效的配速设置、暂停与各额度组的窗口内花费
+	Pacing balancer.PacingStatus `json:"pacing"`
 }
 
 // quotaRead 是账户最近一次读到的额度摘要及读取时间
@@ -87,7 +89,7 @@ type Service struct {
 	warmed map[string]map[string]time.Time
 	// borrowed 是手动预热临时启动的停用账户，键为账户 ID
 	borrowed map[string]*borrowed
-	// saving 串行化冷却的读取与写入
+	// saving 串行化冷却与配速暂停的读取与写入
 	saving sync.Mutex
 	// firstEvents 是各模型近期原请求的首字等待，启动时从请求账本补入
 	firstEvents *firstEventStats
@@ -130,6 +132,12 @@ func New(store *auth.Store, options Options) (*Service, error) {
 		var saved map[string]map[string]time.Time
 		if json.Unmarshal(data, &saved) == nil {
 			pool.RestoreCooldowns(saved)
+		}
+	}
+	if data, err := os.ReadFile(filepath.Join(cfg.RuntimeDir, pacingPausesFile)); err == nil {
+		var saved map[string]time.Time
+		if json.Unmarshal(data, &saved) == nil {
+			pool.RestorePacingPauses(saved)
 		}
 	}
 	service := &Service{
@@ -323,7 +331,8 @@ func (s *Service) Accounts() []AccountStatus {
 	s.mu.Unlock()
 	statuses := make([]AccountStatus, 0, len(records))
 	for _, record := range records {
-		status := AccountStatus{Account: *record, Error: failures[record.ID], Quota: renewed(usableQuota(quotas[record.ID].summary.Groups, catalogs[record.ID]), time.Now()), QuotaAt: quotas[record.ID].at}
+		s.pool.PacingOverride(record.ID, pacingOverride(*record))
+		status := AccountStatus{Account: *record, Error: failures[record.ID], Quota: renewed(usableQuota(quotas[record.ID].summary.Groups, catalogs[record.ID]), time.Now()), QuotaAt: quotas[record.ID].at, Pacing: s.pool.PacingStatus(record.ID)}
 		if state, ok := s.pool.Status(record.ID); ok {
 			status.Ready, status.Active, status.Cooldown = true, state.Active, state.Cooldown
 			for _, group := range []string{antigravity.QuotaGroupGemini, antigravity.QuotaGroupArgon, antigravity.QuotaGroupThirdParty} {
@@ -385,7 +394,7 @@ func pace(ctx context.Context) error {
 	}
 }
 
-// Refresh 同步账户库与调度池：补入近期额度快照、并发初始化启用账户并清理停用或已删除账户
+// Refresh 同步账户库与调度池：重放近期额度快照以重建窗口内花费并补入最近一次读数、并发初始化启用账户并清理停用或已删除账户
 // 相邻账户初始化间隔 pace；规则见 docs/development.md“初始化”
 func (s *Service) Refresh(ctx context.Context) error {
 	defer s.markLaunched()
@@ -397,10 +406,12 @@ func (s *Service) Refresh(ctx context.Context) error {
 		if read {
 			continue
 		}
-		snapshots, err := s.ledger.LatestQuotaSnapshots(ctx, record.ID, time.Now().AddDate(0, 0, -7))
+		now := time.Now()
+		snapshots, err := s.ledger.QuotaSnapshots(ctx, now.AddDate(0, 0, -7), now, record.ID)
 		if err != nil {
 			return err
 		}
+		s.pool.ReplayQuota(record.ID, quotaReads(snapshots))
 		if latest, ok := latestQuota(snapshots); ok {
 			s.mu.Lock()
 			if _, read := s.quotas[record.ID]; !read {
@@ -423,6 +434,7 @@ func (s *Service) Refresh(ctx context.Context) error {
 		enabled[record.ID] = true
 		s.pool.Profile(record.ID, record.Priority, record.Rank())
 		s.pool.Credits(record.ID, record.AICredits)
+		s.pool.PacingOverride(record.ID, pacingOverride(*record))
 		if current := s.account(record.ID); current != nil && current.proxy == record.Proxy && current.refresh == token.RefreshToken {
 			continue
 		}
@@ -633,6 +645,7 @@ func (s *Service) initialize(ctx context.Context, record *auth.Account, warm boo
 	s.pool.Set(record.ID, s.catalogs[record.ID])
 	s.pool.Profile(record.ID, record.Priority, assisted(*record, initialization.Assist).Rank())
 	s.pool.Credits(record.ID, record.AICredits)
+	s.pool.PacingOverride(record.ID, pacingOverride(*record))
 	s.pool.SetQuota(record.ID, s.quotas[record.ID].summary)
 	s.markLaunched()
 	go companion.Run(watch)
@@ -713,12 +726,15 @@ func (s *Service) quote(ctx context.Context, current *account) {
 	}
 }
 
-// setQuota 记下账户的额度摘要及读取时间，更新账户池、按满额的额度组解除冷却并写入额度快照
+// setQuota 记下账户的额度摘要及读取时间，更新账户池与窗口内花费、按满额的额度组解除冷却并写入额度快照，额度组新进入配速中时记日志
 func (s *Service) setQuota(id string, summary antigravity.QuotaSummary) {
 	s.mu.Lock()
 	s.quotas[id] = quotaRead{summary: summary, at: time.Now()}
 	s.mu.Unlock()
-	s.pool.SetQuota(id, summary)
+	for _, group := range s.pool.SetQuota(id, summary) {
+		state := s.pool.PacingStatus(id).Groups[group]
+		slog.Warn(fmt.Sprintf("账户配速 | 范围=%s | 窗口内花费=%.1f%% | 界线=%.1f%%", group, state.Spend*100, state.Line*100), "source", id)
+	}
 	if s.pool.Replenish(id, summary) {
 		s.saveCooldowns()
 	}
@@ -798,10 +814,11 @@ func (s *Service) RefreshQuotas(ctx context.Context) map[string]error {
 	return failed
 }
 
-// configure 把实时配置的单账户并发上限、调度策略与额度保留比例交给账户池
+// configure 把实时配置的单账户并发上限、调度策略、额度保留比例与额度配速交给账户池
 func (s *Service) configure(cfg *config.Config) {
 	s.pool.Configure(cfg.AccountConcurrency, cfg.RoutingStrategy == "fill-first")
 	s.pool.Reserve(float64(cfg.QuotaReservePercent) / 100)
+	s.pool.Pacing(cfg.QuotaPacing, cfg.QuotaPacingWindow, cfg.QuotaPacingPercent, cfg.QuotaPacingHeadroomPercent)
 }
 
 // composer 返回实时配置档位对应的 Composer，档位或自定义档的模板变化时重建

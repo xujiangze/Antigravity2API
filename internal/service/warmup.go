@@ -187,12 +187,13 @@ func (s *Service) Prewarm(ctx context.Context, id, name string) (string, error) 
 	return model.QuotaGroup(), nil
 }
 
-// ping 以账户与模型经生成路径发送一条 Hi 并读完回答，事件交给 context 中的请求 Trace，返回上游错误
+// ping 以账户与模型经生成路径发送一条 Hi 并读完回答，不看额度配速，事件交给 context 中的请求 Trace，返回上游错误
 func (s *Service) ping(ctx context.Context, target warmup) error {
 	events, err := s.Generate(ctx, antigravity.GenerateRequest{
-		Model:     target.model,
-		AccountID: target.id,
-		Contents:  []antigravity.Content{{Role: antigravity.RoleUser, Parts: []antigravity.Part{{Text: "Hi"}}}},
+		Model:        target.model,
+		AccountID:    target.id,
+		PacingExempt: true,
+		Contents:     []antigravity.Content{{Role: antigravity.RoleUser, Parts: []antigravity.Part{{Text: "Hi"}}}},
 	})
 	if err != nil {
 		return err

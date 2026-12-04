@@ -24,17 +24,26 @@ function rank(order: string[], value: string) {
   return index === -1 ? order.length : index
 }
 
+// compareGroups 按额度组的显示顺序排序，未知额度组排在最后
+export function compareGroups(a: string, b: string) {
+  return rank(groupOrder, a) - rank(groupOrder, b) || a.localeCompare(b)
+}
+
 // compareBuckets 按额度组再按窗口排序
 export function compareBuckets(
   a: { group: string; window: string },
   b: { group: string; window: string },
 ) {
   return (
-    rank(groupOrder, a.group) - rank(groupOrder, b.group) ||
-    a.group.localeCompare(b.group) ||
+    compareGroups(a.group, b.group) ||
     rank(windowOrder, a.window) - rank(windowOrder, b.window) ||
     a.window.localeCompare(b.window)
   )
+}
+
+// groupEntries 把以额度组为键的对象按额度组的显示顺序排成条目
+export function groupEntries<T>(groups: Record<string, T>): [string, T][] {
+  return Object.entries(groups).sort(([a], [b]) => compareGroups(a, b))
 }
 
 // groupBuckets 返回账户在一个额度组的额度桶，按 5 小时、每周排序

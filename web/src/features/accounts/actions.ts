@@ -9,7 +9,7 @@ import { useCallback, useState, useSyncExternalStore } from 'react'
 import { toast } from '@/components/ui/toast'
 import { accountsKey } from '@/features/accounts/queries'
 import { errorReason } from '@/features/accounts/status'
-import type { Account, SwitchResult } from '@/features/accounts/types'
+import type { Account, PacingMode, SwitchResult } from '@/features/accounts/types'
 import { useUsage } from '@/features/usage/queries'
 import type { UsageStats } from '@/features/usage/types'
 import { api, errorMessage } from '@/lib/api'
@@ -158,6 +158,52 @@ export function useSetCredits() {
         state: result.ai_credits ? m.creditsOn : m.creditsOff,
       }),
     'creditsFailed',
+  )
+}
+
+// PacingSettings 是修改账户额度配速时提交的 pacing：inherit 与 off 时 window_hours 与 percent 为 0，custom 时为 1 到 168 的整数与大于配速提前量的 1 到 100 的整数
+export interface PacingSettings {
+  mode: PacingMode
+  window_hours: number
+  percent: number
+}
+
+// useSetPacing 设置账户的额度配速模式，自定义时带上配速窗口与配速比例
+export function useSetPacing() {
+  return useAccountAction(
+    ({ account, pacing }: { account: Account; pacing: PacingSettings }) =>
+      patchAccount(account.id, { pacing }),
+    (m, result) =>
+      fill(m.pacingSaved, {
+        email: result.id,
+        mode: { inherit: m.pacingInherit, custom: m.pacingCustom, off: m.pacingOff }[
+          result.pacing.mode
+        ],
+      }),
+    'pacingFailed',
+  )
+}
+
+// usePausePacing 在 minutes 分钟内暂停账户的额度配速
+export function usePausePacing() {
+  return useAccountAction(
+    ({ account, minutes }: { account: Account; minutes: number }) =>
+      api<Account>(accountPath(account.id) + '/pacing/pause', {
+        method: 'POST',
+        json: { minutes },
+      }),
+    (m, result) => fill(m.pacingPaused, { email: result.id }),
+    'pacingPauseFailed',
+  )
+}
+
+// useResumePacing 恢复账户的额度配速
+export function useResumePacing() {
+  return useAccountAction(
+    ({ account }: { account: Account }) =>
+      api<Account>(accountPath(account.id) + '/pacing/pause', { method: 'DELETE' }),
+    (m, result) => fill(m.pacingResumed, { email: result.id }),
+    'pacingResumeFailed',
   )
 }
 

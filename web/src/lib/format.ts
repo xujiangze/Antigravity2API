@@ -58,6 +58,11 @@ export function formatPercent(fraction: number, locale: Locale) {
   }).format(fraction)
 }
 
+// formatWholePercent 把 0 到 100 的整数百分比输出为不带小数的百分比
+export function formatWholePercent(percent: number, locale: Locale) {
+  return numberFormat(locale, { style: 'percent', maximumFractionDigits: 0 }).format(percent / 100)
+}
+
 // formatCost 以美元输出估算费用，不足 1 美元时固定 4 位小数，不足 0.0001 美元时输出 <$0.0001
 export function formatCost(usd: number, locale: Locale) {
   const small = usd > 0 && usd < 1

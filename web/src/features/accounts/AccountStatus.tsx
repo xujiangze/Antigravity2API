@@ -1,8 +1,15 @@
 import { ExternalLink } from 'lucide-react'
+import { Fragment } from 'react'
 
 import { Badge } from '@/components/ui/badge'
 import { Tooltip } from '@/components/ui/tooltip'
-import { earliestCooldown, errorReason, statusOf, statusTone } from '@/features/accounts/status'
+import {
+  earliestCooldown,
+  errorReason,
+  pacingNotes,
+  statusOf,
+  statusTone,
+} from '@/features/accounts/status'
 import type { Account } from '@/features/accounts/types'
 import { nameOf } from '@/features/quota/quota'
 import { formatRelative } from '@/lib/format'
@@ -15,7 +22,7 @@ export function AccountStatusBadge({ account }: { account: Account }) {
   return <Badge tone={statusTone[status]}>{m[status]}</Badge>
 }
 
-// AccountReason 说明账户当前状态的原因：冷却到何时、为何异常、验证入口或进行中的请求数；待验证账户只显示验证入口，原因在提示中；full 时异常账户另显示错误码
+// AccountReason 说明账户当前状态的原因：冷却到何时、为何异常、验证入口或进行中的请求数，配速中时另说明配速中的额度组与预计恢复时间、配速暂停时说明暂停到何时；待验证账户只显示验证入口，原因在提示中；full 时异常账户另显示错误码
 export function AccountReason({
   account,
   now,
@@ -60,9 +67,28 @@ export function AccountReason({
       </span>
     )
   }
+  // pacing 是额度配速的说明：配速暂停时为暂停截止时间，否则为各配速中额度组的名称与预计恢复时间（时间不换行），没有时为 undefined；接在冷却与进行中的请求数之后
+  const notes = pacingNotes(account, now, m, q, locale)
+  const pacing = notes.paused ? (
+    <span className="text-xs text-foreground-muted">{notes.paused}</span>
+  ) : notes.paced.length > 0 ? (
+    <span className="text-xs text-warning-text">
+      {notes.paced.map((note, index) => (
+        <Fragment key={note.group}>
+          {index > 0 && ' · '}
+          {note.time
+            ? fillNodes(m.pacingReason, {
+                group: note.name,
+                time: <span className="whitespace-nowrap">{note.time}</span>,
+              })
+            : note.text}
+        </Fragment>
+      ))}
+    </span>
+  ) : undefined
   if (status === 'cooling') {
     const cooldown = earliestCooldown(account)
-    if (!cooldown) return null
+    if (!cooldown) return pacing ?? null
     return (
       <span className="text-xs text-warning-text">
         {fillNodes(m.coolingReason, {
@@ -73,6 +99,8 @@ export function AccountReason({
             </span>
           ),
         })}
+        {pacing && ' · '}
+        {pacing}
       </span>
     )
   }
@@ -83,11 +111,14 @@ export function AccountReason({
     return <span className="text-xs text-foreground-muted">{m.pendingReason}</span>
   }
   if (account.active > 0) {
+    const active = fill(m.activeRequests, { count: account.active })
+    if (!pacing) return <span className="text-xs text-primary">{active}</span>
     return (
-      <span className="text-xs text-primary">
-        {fill(m.activeRequests, { count: account.active })}
+      <span className="flex flex-wrap gap-x-2 text-xs">
+        <span className="text-primary">{active}</span>
+        {pacing}
       </span>
     )
   }
-  return null
+  return pacing ?? null
 }

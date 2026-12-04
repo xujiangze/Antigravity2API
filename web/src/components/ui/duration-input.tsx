@@ -21,7 +21,7 @@ const goUnits: Record<string, number> = {
 }
 
 // durationSeconds 把 Go 时长（如 5m、1h30m、500ms）换算为秒，0 为 0，不是时长时为 NaN
-function durationSeconds(value: string) {
+export function durationSeconds(value: string) {
   if (value === '0') return 0
   const parts = [...value.matchAll(/(\d+(?:\.\d+)?)(ms|us|µs|ns|h|m|s)/g)]
   if (parts.map((part) => part[0]).join('') !== value || parts.length === 0) return Number.NaN

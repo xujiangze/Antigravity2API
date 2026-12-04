@@ -14,6 +14,7 @@ import { Callout } from '@/components/ui/callout'
 import { Dialog, DialogContent } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { NumberInput } from '@/components/ui/number-input'
+import { Select } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { Tooltip } from '@/components/ui/tooltip'
 import { AccountReason, AccountStatusBadge } from '@/features/accounts/AccountStatus'
@@ -21,25 +22,32 @@ import { QuotaCell, type RowActions } from '@/features/accounts/AccountTable'
 import {
   quotaFailure,
   useClearCooldown,
+  usePausePacing,
   useQuotaRefresh,
+  useResumePacing,
   useSetCredits,
   useSetLabel,
+  useSetPacing,
   useSetPriority,
 } from '@/features/accounts/actions'
 import { useAccountModels } from '@/features/accounts/queries'
-import { creditsShort, statusOf } from '@/features/accounts/status'
+import { creditsShort, pacingPausedUntil, statusOf } from '@/features/accounts/status'
 import { SwitchClientDialog } from '@/features/accounts/SwitchClientDialog'
 import { FamilyBadge, TierBadge } from '@/features/accounts/TierBadge'
-import type { Account } from '@/features/accounts/types'
+import { type Account, type PacingMode } from '@/features/accounts/types'
+import { ConfirmActionDialog } from '@/features/intercept/ConfirmActionDialog'
 import { kindOf } from '@/features/models/types'
-import { groups, nameOf, type QuotaGroup } from '@/features/quota/quota'
+import { groupEntries, groups, nameOf, type QuotaGroup } from '@/features/quota/quota'
+import { PacingLine } from '@/features/quota/QuotaLine'
 import type { UsageStats } from '@/features/usage/types'
 import {
   formatCompact,
   formatCost,
+  formatDuration,
   formatFullDateTime,
   formatNumber,
   formatRelative,
+  formatWholePercent,
 } from '@/lib/format'
 import { fill, useI18n, useMessages } from '@/lib/i18n'
 
@@ -169,6 +177,232 @@ function CreditsField({ account }: { account: Account }) {
       />
       {m.credits}
     </label>
+  )
+}
+
+// pauseOptions 是暂停配速可选的时长（分钟）
+const pauseOptions = [30, 60, 240, 1440] as const
+
+// PacingBlock 是账户详情中的额度配速：模式、自定义时的配速窗口与配速比例、生效设置、各额度组在配速窗口内的花费，以及暂停与恢复；选继承全局或关闭立即保存，选自定义后填数值再保存；账户、模式或生效设置变化时放弃未保存的输入
+function PacingBlock({ account, now }: { account: Account; now: Date }) {
+  const m = useMessages('accounts')
+  const q = useMessages('quota')
+  const app = useMessages('app')
+  const { locale } = useI18n()
+  const setPacing = useSetPacing()
+  const pause = usePausePacing()
+  const resume = useResumePacing()
+  const pacing = account.pacing
+  // custom 为选了自定义：显示数值与保存按钮，改回其他模式并保存后结束
+  const [custom, setCustom] = useState(pacing.mode === 'custom')
+  const [hours, setHours] = useState(pacing.window_hours)
+  const [percent, setPercent] = useState(pacing.percent)
+  const [pauseFor, setPauseFor] = useState(String(pauseOptions[1]))
+  const [confirming, setConfirming] = useState(false)
+  const paused = pacingPausedUntil(account, now)
+  const mode: PacingMode = custom ? 'custom' : pacing.mode
+  const headroom = formatWholePercent(pacing.headroom_percent, locale)
+  // blocked 是保存按钮不可用的原因：没有改动，或配速窗口、配速比例超出范围（配速比例须大于配速提前量）
+  const blocked =
+    mode === pacing.mode && hours === pacing.window_hours && percent === pacing.percent
+      ? m.pacingUnchanged
+      : !(Number.isInteger(hours) && hours >= 1 && hours <= 168)
+        ? m.pacingWindowInvalid
+        : !(
+              Number.isInteger(percent) &&
+              percent >= 1 &&
+              percent <= 100 &&
+              percent > pacing.headroom_percent
+            )
+          ? fill(m.pacingPercentInvalid, { headroom })
+          : undefined
+  const duration = (minutes: number) =>
+    minutes % 60 === 0
+      ? fill(m.pacingHours, { hours: formatNumber(minutes / 60, locale) })
+      : fill(m.pacingMinutes, { minutes: formatNumber(minutes, locale) })
+  const effective = fill(m.pacingEffectiveValue, {
+    window: formatDuration(pacing.window_hours * 3_600_000, locale),
+    percent: formatWholePercent(pacing.percent, locale),
+    headroom,
+  })
+  return (
+    <>
+      <Block title={m.pacing}>
+        <p className="text-sm text-foreground-muted">{m.pacingHint}</p>
+        {pacing.stale && (
+          <Callout tone="warning" role="status">
+            {m.pacingStale}
+          </Callout>
+        )}
+        <dl>
+          <Row label={m.pacingMode}>
+            <Select<PacingMode>
+              label={m.pacingMode}
+              value={mode}
+              onValueChange={(next) => {
+                if (next === 'custom') setCustom(true)
+                else if (next === pacing.mode) setCustom(false)
+                else
+                  setPacing.mutate({
+                    account,
+                    pacing: { mode: next, window_hours: 0, percent: 0 },
+                  })
+              }}
+              options={[
+                { value: 'inherit', label: m.pacingInherit },
+                { value: 'custom', label: m.pacingCustom },
+                { value: 'off', label: m.pacingOff },
+              ]}
+            />
+          </Row>
+          {custom && (
+            <Row label={m.pacingCustom}>
+              <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
+                <div className="flex items-center gap-2">
+                  <label htmlFor="account-pacing-window" className="text-sm">
+                    {m.pacingWindow}
+                  </label>
+                  <NumberInput
+                    id="account-pacing-window"
+                    value={hours}
+                    onChange={setHours}
+                    min={1}
+                    max={168}
+                    decreaseLabel={m.pacingWindowDecrease}
+                    increaseLabel={m.pacingWindowIncrease}
+                    minReason={fill(m.pacingMin, { min: 1 })}
+                    maxReason={fill(m.pacingMax, { max: 168 })}
+                  />
+                </div>
+                <div className="flex items-center gap-2">
+                  <label htmlFor="account-pacing-percent" className="text-sm">
+                    {m.pacingPercent}
+                  </label>
+                  <NumberInput
+                    id="account-pacing-percent"
+                    value={percent}
+                    onChange={setPercent}
+                    min={pacing.headroom_percent + 1}
+                    max={100}
+                    decreaseLabel={m.pacingPercentDecrease}
+                    increaseLabel={m.pacingPercentIncrease}
+                    minReason={fill(m.pacingPercentMin, { headroom })}
+                    maxReason={fill(m.pacingMax, { max: 100 })}
+                  />
+                </div>
+                <Tooltip disabledReason={blocked}>
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    disabled={blocked !== undefined}
+                    loading={setPacing.isPending}
+                    onClick={() => {
+                      setPacing.mutate({
+                        account,
+                        pacing: { mode: 'custom', window_hours: hours, percent },
+                      })
+                    }}
+                  >
+                    {m.pacingSave}
+                  </Button>
+                </Tooltip>
+              </div>
+            </Row>
+          )}
+          <Row label={m.pacingEffective}>
+            {pacing.mode === 'inherit'
+              ? fill(m.pacingInherited, { setting: effective })
+              : effective}
+          </Row>
+          {groupEntries(pacing.groups).map(([name, group]) => (
+            <Row key={name} label={nameOf(q, name)}>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <div className="min-w-48 flex-1">
+                  <PacingLine
+                    windowHours={pacing.window_hours}
+                    group={group}
+                    percent={pacing.percent}
+                  />
+                </div>
+                {group.paced && group.until && (
+                  <Tooltip label={formatFullDateTime(new Date(group.until), locale)}>
+                    <span className="text-warning-text">
+                      {fill(m.pacingRecover, {
+                        time: formatRelative(new Date(group.until), now, locale),
+                      })}
+                    </span>
+                  </Tooltip>
+                )}
+              </div>
+            </Row>
+          ))}
+          {pacing.enabled && (
+            <Row label={m.pacingPause}>
+              {paused ? (
+                <div className="flex flex-wrap items-center gap-3">
+                  <span>
+                    {fill(m.pacingPausedUntil, {
+                      time: formatFullDateTime(new Date(paused), locale),
+                    })}
+                  </span>
+                  <Button
+                    size="sm"
+                    loading={resume.isPending}
+                    onClick={() => {
+                      resume.mutate({ account })
+                    }}
+                  >
+                    {m.pacingResume}
+                  </Button>
+                </div>
+              ) : (
+                <div className="flex flex-wrap items-center gap-2">
+                  <Select
+                    label={m.pacingPauseFor}
+                    className="w-auto"
+                    value={pauseFor}
+                    onValueChange={setPauseFor}
+                    options={pauseOptions.map((minutes) => ({
+                      value: String(minutes),
+                      label: duration(minutes),
+                    }))}
+                  />
+                  <Button
+                    size="sm"
+                    loading={pause.isPending}
+                    onClick={() => {
+                      setConfirming(true)
+                    }}
+                  >
+                    {m.pacingPauseAction}
+                  </Button>
+                </div>
+              )}
+            </Row>
+          )}
+        </dl>
+      </Block>
+      <ConfirmActionDialog
+        open={confirming}
+        onOpenChange={setConfirming}
+        title={fill(m.pacingPauseTitle, { email: account.id })}
+        description={fill(m.pacingPauseDescription, { duration: duration(Number(pauseFor)) })}
+        closeLabel={app.closeDialog}
+        cancelLabel={m.cancel}
+        confirmLabel={m.pacingPauseAction}
+        loading={pause.isPending}
+        onConfirm={() => {
+          pause.mutate(
+            { account, minutes: Number(pauseFor) },
+            {
+              onSuccess: () => {
+                setConfirming(false)
+              },
+            },
+          )
+        }}
+      />
+    </>
   )
 }
 
@@ -309,7 +543,7 @@ function ModelsBlock({ account }: { account: Account }) {
   )
 }
 
-// AccountDetailSheet 是从右侧滑入的账户详情：状态与原因、额度、可用模型、家庭群组、调度优先级、备注名、AI 积分超额使用、近 30 天用量、资料、设备档案与全部操作
+// AccountDetailSheet 是从右侧滑入的账户详情：状态与原因、额度、可用模型、家庭群组、调度优先级、额度配速、备注名、AI 积分超额使用、近 30 天用量、资料、设备档案与全部操作
 export function AccountDetailSheet({
   account,
   usage,
@@ -536,6 +770,19 @@ export function AccountDetailSheet({
               <p className="text-sm text-foreground-muted">{m.priorityHint}</p>
               <PriorityField key={account.id + ':' + String(account.priority)} account={account} />
             </Block>
+            <PacingBlock
+              key={
+                account.id +
+                ':' +
+                account.pacing.mode +
+                ':' +
+                String(account.pacing.window_hours) +
+                ':' +
+                String(account.pacing.percent)
+              }
+              account={account}
+              now={now}
+            />
             <Block title={m.label}>
               <p className="text-sm text-foreground-muted">{m.labelHint}</p>
               <LabelField key={account.id + ':' + (account.label ?? '')} account={account} />

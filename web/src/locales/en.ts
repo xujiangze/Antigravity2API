@@ -172,6 +172,52 @@ export const messages: Catalog = {
     prioritySaved: 'Priority of {email} set to {priority}',
     priorityFailed: 'Could not save the priority of {email}: {message}',
     priorityTag: 'Priority {priority}',
+    pacingTag: 'Pacing',
+    pacingPausedTag: 'Pacing paused',
+    pacingReason: '{group} is pacing, back {time}',
+    pacingPausedReason: 'Pacing paused until {time}',
+    pacing: 'Quota pacing',
+    pacingHint:
+      'When the weekly quota an account burns within one pacing window reaches “pacing allowance − pacing headroom”, scheduling stops assigning new requests for that quota group to the account until the window spend falls back.',
+    pacingStale: 'Quota data is out of date; the window spend may be understated.',
+    pacingMode: 'Mode',
+    pacingInherit: 'Inherit global',
+    pacingCustom: 'Custom',
+    pacingOff: 'Off',
+    pacingWindow: 'Pacing window (hours)',
+    pacingWindowDecrease: 'Shorten the pacing window',
+    pacingWindowIncrease: 'Lengthen the pacing window',
+    pacingMin: 'The minimum is {min}',
+    pacingMax: 'The maximum is {max}',
+    pacingWindowInvalid: 'Enter a whole number from 1 to 168',
+    pacingPercent: 'Pacing allowance (%)',
+    pacingPercentDecrease: 'Lower the pacing allowance',
+    pacingPercentIncrease: 'Raise the pacing allowance',
+    pacingPercentMin: 'Must be greater than the pacing headroom {headroom}',
+    pacingPercentInvalid:
+      'Enter a whole number greater than the pacing headroom {headroom} and at most 100',
+    pacingSave: 'Save',
+    pacingUnchanged: 'The pacing settings have not changed',
+    pacingSaved: 'Quota pacing mode of {email} set to {mode}',
+    pacingFailed: 'Could not save the quota pacing of {email}: {message}',
+    pacingEffective: 'Effective settings',
+    pacingEffectiveValue: '{window} / {percent}, headroom {headroom}',
+    pacingInherited: 'Inherited from global: {setting}',
+    pacingRecover: 'Back {time}',
+    pacingPause: 'Pause',
+    pacingPauseFor: 'Pause length',
+    pacingMinutes: '{minutes} min',
+    pacingHours: '{hours} h',
+    pacingPauseAction: 'Pause pacing',
+    pacingPauseTitle: 'Pause quota pacing for {email}',
+    pacingPauseDescription:
+      'Pause quota pacing for this account for {duration}. Scheduling keeps assigning requests to the account and the window spend keeps accumulating; if it still reaches the pacing line when the pause ends, the account returns to pacing.',
+    pacingPaused: 'Quota pacing for {email} paused',
+    pacingPauseFailed: 'Could not pause quota pacing for {email}: {message}',
+    pacingPausedUntil: 'Paused until {time}',
+    pacingResume: 'Resume pacing',
+    pacingResumed: 'Quota pacing for {email} resumed',
+    pacingResumeFailed: 'Could not resume quota pacing for {email}: {message}',
     label: 'Label',
     labelHint: 'Shown only in the admin console and the tray to tell accounts apart.',
     labelPlaceholder: 'For example Work',
@@ -733,6 +779,10 @@ export const messages: Catalog = {
     weekly: 'Weekly',
     remaining: '{percent} left',
     resetAt: 'Resets {time}',
+    pacingSpent:
+      'Spend in the {window} pacing window: {spend} of the weekly quota against a pacing allowance of {percent}; new requests stop shortly before the allowance is reached',
+    pacingPaced:
+      'Spend in the {window} pacing window: {spend} of the weekly quota against a pacing allowance of {percent}; now pacing, expected to recover {time}',
   },
   quotaHistory: {
     title: 'Quota over time',
@@ -752,6 +802,7 @@ export const messages: Catalog = {
   requests: {
     failCapacity: 'Google has no capacity for this model right now; retry later or switch models',
     failQuota: 'The account’s quota is used up; it can be used again after the reset',
+    failPaced: 'The account is pacing; it can be used again once it recovers',
     failVerify: 'The account needs to be verified with Google first',
     failRejected:
       'Upstream rejected the request content, usually a phrase in the system prompt; this is not a quota issue',
@@ -1071,6 +1122,20 @@ export const messages: Catalog = {
     quotaReserve: 'Quota reserve (%)',
     quotaReserveHint:
       'When the 5-hour or weekly remaining share of an account quota group is at or below this percentage, scheduling skips that group until the window resets. With 0, only used-up groups are skipped, and accounts with AI credit overages keep running on credits after their quota is used up.',
+    pacing: 'Quota pacing',
+    pacingHint:
+      'When the weekly quota an account burns within one pacing window reaches “pacing allowance − pacing headroom”, scheduling stops assigning new requests for that quota group to the account until the window spend falls back. Can be overridden or turned off per account in the account details.',
+    pacingWindow: 'Pacing window',
+    pacingWindowHint:
+      'The rolling length of time over which quota spend is counted, whole hours from 1h to 168h.',
+    pacingPercent: 'Pacing allowance (%)',
+    pacingPercentHint:
+      'The share of the weekly quota each quota group may use at most within one pacing window.',
+    pacingHeadroom: 'Pacing headroom (%)',
+    pacingHeadroomHint:
+      'Quota is only read on each refresh, so the spend between two refreshes is invisible; the headroom covers that part. The larger it is, the more conservative pacing is.',
+    pacingRefreshOff:
+      'Automatic quota refresh is off, so pacing only updates on manual refresh and is largely ineffective.',
     warmup: 'Weekly quota warmup',
     warmupHint:
       'After each automatic quota refresh, send "Hi" from every ready account whose weekly window has not started, so the weekly timer starts. At most once per account and quota group every 6 days.',
@@ -1121,6 +1186,10 @@ export const messages: Catalog = {
     errAdminPassword: 'Remote sign-in needs a password.',
     errMediaBase: 'Enter an address starting with http:// or https://, or leave it empty.',
     errHedge: 'Enter a whole number of seconds, 1 or more.',
+    errPacingWindow: 'Enter a whole-hour duration from 1h to 168h.',
+    errPacingPercent: 'Enter a whole number from 1 to 100.',
+    errPacingHeadroom: 'Enter a whole number from 0 to 99.',
+    errPacingHeadroomBelow: 'The pacing headroom must be smaller than the pacing allowance.',
     adminDisabled: 'Turn on "Require sign-in for remote access" to change this',
     logTotalDisabled: 'Turn on "Write log files" to change this',
     minReason: 'The minimum is {min}',

@@ -15,17 +15,34 @@ import (
 // sessionTTL 为会话粘连在最后一次使用后的保留时长
 const sessionTTL = time.Hour
 
-// CooldownError 表示支持该模型的账户都在冷却或已被本次请求排除
+// CooldownError 表示支持该模型的账户都在冷却、额度耗尽或配速中，或已被本次请求排除
 type CooldownError struct {
 	Model string
 	Until time.Time
+	// Paced 为真时至少有一个账户因额度配速不可用，Cooling 为真时至少有一个账户因冷却或额度耗尽不可用
+	Paced   bool
+	Cooling bool
 }
 
 func (e *CooldownError) Error() string {
 	if e.Until.IsZero() {
 		return fmt.Sprintf("模型 %s 没有可用账户", e.Model)
 	}
+	switch {
+	case e.Paced && e.Cooling:
+		return fmt.Sprintf("模型 %s 的账户均在冷却或配速中，最早恢复时间 %s", e.Model, e.Until.Local().Format(time.RFC3339))
+	case e.Paced:
+		return fmt.Sprintf("模型 %s 的账户均在配速中，最早恢复时间 %s", e.Model, e.Until.Local().Format(time.RFC3339))
+	}
 	return fmt.Sprintf("模型 %s 的账户均在冷却，最早恢复时间 %s", e.Model, e.Until.Local().Format(time.RFC3339))
+}
+
+// ErrorCode 返回请求账本使用的原因码，账户只因额度配速不可调度时为 QUOTA_PACED
+func (e *CooldownError) ErrorCode() string {
+	if e.Paced && !e.Cooling {
+		return "QUOTA_PACED"
+	}
+	return ""
 }
 
 // HTTPStatus 返回公开协议使用的状态码
@@ -42,6 +59,73 @@ func (e *CooldownError) RetryAt(time.Time) time.Time {
 type Status struct {
 	Active   int
 	Cooldown map[string]time.Time
+}
+
+// PacingMode 是账户对额度配速的覆盖方式
+type PacingMode int
+
+const (
+	// PacingInherit 跟随全局默认，也是未设置时的取值
+	PacingInherit PacingMode = iota
+	// PacingCustom 用账户自己的配速窗口与配速比例
+	PacingCustom
+	// PacingOff 关闭配速
+	PacingOff
+)
+
+// PacingOverride 是账户对额度配速的覆盖：Mode 为 PacingCustom 时用 Window 与 Percent，取值无效时按跟随全局处理
+type PacingOverride struct {
+	Mode    PacingMode
+	Window  time.Duration
+	Percent int
+}
+
+// QuotaRead 是账户在一个时刻读到的一份额度摘要
+type QuotaRead struct {
+	At      time.Time
+	Summary antigravity.QuotaSummary
+}
+
+// PacingStatus 是一个账户的额度配速状态：Enabled 为配速对该账户生效，Window 与 Percent 为生效的配速窗口与配速比例，Headroom 为全局配速提前量的百分点，PausedUntil 为尚未到期的暂停，Groups 按额度组列出窗口内花费与配速界线
+type PacingStatus struct {
+	Enabled     bool
+	Window      time.Duration
+	Percent     int
+	Headroom    int
+	PausedUntil time.Time
+	Groups      map[string]PacingGroup
+}
+
+// PacingGroup 是一个额度组的配速状态：Spend 为窗口内花费，Line 为配速界线，Until 为配速中的预计恢复时刻，不在配速中时为零值
+type PacingGroup struct {
+	Spend float64
+	Line  float64
+	Until time.Time
+}
+
+// pacingKeep 是下降记录的保留时长，与最长的配速窗口一致
+const pacingKeep = 7 * 24 * time.Hour
+
+// pacingConfig 是全局额度配速设置：window 为配速窗口，percent 为配速比例，headroom 为配速提前量的百分点
+type pacingConfig struct {
+	enabled  bool
+	window   time.Duration
+	percent  int
+	headroom int
+}
+
+// pacingRule 是一个账户生效的配速规则，line 为配速界线
+type pacingRule struct {
+	enabled bool
+	window  time.Duration
+	percent int
+	line    float64
+}
+
+// spend 是一次额度读取记下的某额度组每周额度下降量
+type spend struct {
+	at     time.Time
+	amount float64
 }
 
 // Lease 表示占用中的一个账户并发槽位，Model 为该账户目录中的模型条目，Credits 为该账户是否开启 AI 积分超额使用
@@ -101,11 +185,21 @@ type Pool struct {
 	picks uint64
 	// reserve 为额度保留比例，额度组剩余比例不高于它时视为耗尽
 	reserve float64
+	// pacing 为全局额度配速设置，未设置时不配速
+	pacing pacingConfig
+	// overrides 是各账户的额度配速覆盖，账户移出与重新加入后保留
+	overrides map[string]PacingOverride
+	// spends 是各账户各额度组每周额度剩余比例的下降记录，按读取时刻升序，账户移出与重新加入后保留
+	spends map[string]map[string][]spend
+	// weekly 是各账户最近一次读到的各每周额度桶剩余比例，是计算下降量的基线
+	weekly map[string]map[string]float64
+	// pauses 是各账户的配速暂停截止时间，账户移出与重新加入后保留
+	pauses map[string]time.Time
 }
 
 // New 创建账户池，concurrency 为单账户并发上限
 func New(concurrency int) *Pool {
-	return &Pool{cooldowns: make(map[string]map[string]time.Time), sessions: make(map[string]binding), concurrency: concurrency, changed: make(chan struct{}), now: time.Now}
+	return &Pool{cooldowns: make(map[string]map[string]time.Time), sessions: make(map[string]binding), overrides: make(map[string]PacingOverride), spends: make(map[string]map[string][]spend), weekly: make(map[string]map[string]float64), pauses: make(map[string]time.Time), concurrency: concurrency, changed: make(chan struct{}), now: time.Now}
 }
 
 // Configure 设置单账户并发上限与调度策略
@@ -172,14 +266,209 @@ func (p *Pool) Remove(id string) {
 	p.notify()
 }
 
-// SetQuota 记录账户最新的额度摘要
-func (p *Pool) SetQuota(id string, summary antigravity.QuotaSummary) {
+// SetQuota 记录账户最新的额度摘要，把本次读到的每周额度剩余比例相对上次的下降记入窗口内花费，返回因此新进入配速中的额度组
+func (p *Pool) SetQuota(id string, summary antigravity.QuotaSummary) []string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	now := p.now()
 	if e := p.entry(id); e != nil {
 		e.quota = summary
 	}
+	before := p.paced(id, now)
+	p.record(id, summary, now)
+	var entered []string
+	for group := range p.paced(id, now) {
+		if !before[group] {
+			entered = append(entered, group)
+		}
+	}
+	slices.Sort(entered)
 	p.notify()
+	return entered
+}
+
+// ReplayQuota 按读取时刻重放账本中账户的额度读取以重建窗口内花费；账户已有读数时不重放，以免旧读数覆盖现行基线
+func (p *Pool) ReplayQuota(id string, reads []QuotaRead) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if len(p.weekly[id]) != 0 {
+		return
+	}
+	for _, read := range reads {
+		p.record(id, read.Summary, read.At)
+	}
+}
+
+// Pacing 设置全局额度配速：开关、配速窗口、配速比例与配速提前量的百分点
+func (p *Pool) Pacing(enabled bool, window time.Duration, percent, headroom int) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if setting := (pacingConfig{enabled, window, percent, headroom}); setting != p.pacing {
+		p.pacing = setting
+		p.notify()
+	}
+}
+
+// PacingOverride 设置账户的额度配速覆盖，账户不在池中时留待它加入后生效
+func (p *Pool) PacingOverride(id string, override PacingOverride) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.overrides[id] != override {
+		p.overrides[id] = override
+		p.notify()
+	}
+}
+
+// PausePacing 把账户的额度配速暂停到 until，按墙上时钟比较
+func (p *Pool) PausePacing(id string, until time.Time) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	until = until.Round(0)
+	if !until.Equal(p.pauses[id]) {
+		p.pauses[id] = until
+		p.notify()
+	}
+}
+
+// ResumePacing 结束账户的额度配速暂停，返回之前是否有暂停
+func (p *Pool) ResumePacing(id string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if _, ok := p.pauses[id]; !ok {
+		return false
+	}
+	delete(p.pauses, id)
+	p.notify()
+	return true
+}
+
+// PacingPauses 返回各账户尚未到期的配速暂停
+func (p *Pool) PacingPauses() map[string]time.Time {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	now := p.now()
+	pauses := make(map[string]time.Time)
+	for id, until := range p.pauses {
+		if now.Before(until) {
+			pauses[id] = until
+		}
+	}
+	return pauses
+}
+
+// RestorePacingPauses 恢复先前保存的配速暂停，已到期的忽略
+func (p *Pool) RestorePacingPauses(saved map[string]time.Time) {
+	for id, until := range saved {
+		if p.now().Before(until) {
+			p.PausePacing(id, until)
+		}
+	}
+}
+
+// PacingStatus 返回账户的额度配速状态：生效的配速窗口、配速比例与全局配速提前量，尚未到期的暂停，以及读过的每个额度组的窗口内花费、配速界线与配速中的预计恢复时刻
+func (p *Pool) PacingStatus(id string) PacingStatus {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	now := p.now()
+	rule := p.rule(p.overrides[id])
+	status := PacingStatus{Enabled: rule.enabled, Window: rule.window, Percent: rule.percent, Headroom: p.pacing.headroom, Groups: make(map[string]PacingGroup)}
+	if until := p.pauses[id]; now.Before(until) {
+		status.PausedUntil = until
+	}
+	for bucket := range p.weekly[id] {
+		group := antigravity.BucketGroup(bucket)
+		if _, seen := status.Groups[group]; seen {
+			continue
+		}
+		status.Groups[group] = PacingGroup{Spend: p.spend(id, group, rule.window, now), Line: rule.line, Until: p.pacedUntil(id, group, rule, now)}
+	}
+	return status
+}
+
+// record 把一次额度读取记入窗口内花费：每周额度桶的剩余比例比上次读到的低时记下下降量，不低于时只把本次读数作为之后的基线（周额度重置或补额不记负数），调用方持有 p.mu
+func (p *Pool) record(id string, summary antigravity.QuotaSummary, at time.Time) {
+	if p.weekly[id] == nil {
+		p.weekly[id] = make(map[string]float64)
+		p.spends[id] = make(map[string][]spend)
+	}
+	for _, group := range summary.Groups {
+		for _, bucket := range group.Buckets {
+			if bucket.Window != "weekly" {
+				continue
+			}
+			previous := p.weekly[id][bucket.BucketID]
+			p.weekly[id][bucket.BucketID] = bucket.RemainingFraction
+			if bucket.RemainingFraction >= previous {
+				continue
+			}
+			name := antigravity.BucketGroup(bucket.BucketID)
+			drops := slices.DeleteFunc(p.spends[id][name], func(drop spend) bool { return at.Sub(drop.at) > pacingKeep })
+			p.spends[id][name] = append(drops, spend{at: at, amount: previous - bucket.RemainingFraction})
+		}
+	}
+}
+
+// rule 返回一个覆盖在当前全局设置下生效的配速规则：配速界线为配速比例减配速提前量，提前量最多为配速比例减 1 以保证界线为正；自定义的窗口或比例无效时按跟随全局处理，调用方持有 p.mu
+func (p *Pool) rule(override PacingOverride) pacingRule {
+	setting := p.pacing
+	if override.Mode == PacingCustom && override.Window >= time.Hour && override.Window <= pacingKeep && override.Percent >= 1 && override.Percent <= 100 {
+		setting.window, setting.percent = override.Window, override.Percent
+	}
+	line := max(setting.percent-min(setting.headroom, setting.percent-1), 1)
+	return pacingRule{enabled: setting.enabled && override.Mode != PacingOff, window: setting.window, percent: setting.percent, line: float64(line) / 100}
+}
+
+// spend 返回账户某额度组在 now 之前 window 内的下降量之和，调用方持有 p.mu
+func (p *Pool) spend(id, group string, window time.Duration, now time.Time) float64 {
+	var total float64
+	since := now.Add(-window)
+	for _, drop := range p.spends[id][group] {
+		if drop.at.After(since) {
+			total += drop.amount
+		}
+	}
+	return total
+}
+
+// recovery 返回窗口内花费降到 line 以下的最早时刻：下降记录按读取时刻依次滑出窗口，取累计花费首次低于 line 的那条记录滑出的时刻；当前花费低于 line 时返回零值
+func recovery(drops []spend, window time.Duration, line float64, now time.Time) time.Time {
+	var inside []spend
+	total := 0.0
+	since := now.Add(-window)
+	for _, drop := range drops {
+		if drop.at.After(since) {
+			inside, total = append(inside, drop), total+drop.amount
+		}
+	}
+	if total < line {
+		return time.Time{}
+	}
+	for _, drop := range inside {
+		if total -= drop.amount; total < line {
+			return drop.at.Add(window)
+		}
+	}
+	return now.Add(window)
+}
+
+// pacedUntil 返回账户某额度组配速中的预计恢复时刻：配速对该账户生效、未暂停且窗口内花费达到界线时为恢复时刻，否则为零值，调用方持有 p.mu
+func (p *Pool) pacedUntil(id, group string, rule pacingRule, now time.Time) time.Time {
+	if !rule.enabled || now.Before(p.pauses[id]) {
+		return time.Time{}
+	}
+	return recovery(p.spends[id][group], rule.window, rule.line, now)
+}
+
+// paced 返回账户当前配速中的额度组集合，调用方持有 p.mu
+func (p *Pool) paced(id string, now time.Time) map[string]bool {
+	rule, paced := p.rule(p.overrides[id]), map[string]bool{}
+	for bucket := range p.weekly[id] {
+		group := antigravity.BucketGroup(bucket)
+		if now.Before(p.pacedUntil(id, group, rule, now)) {
+			paced[group] = true
+		}
+	}
+	return paced
 }
 
 // Replenish 按刚读到的额度摘要解除冷却：一个额度组的桶全部满额时解除该账户在该组与组内模型上的冷却，模型目录 quotaInfo 显示耗尽的模型仍按耗尽判定；返回是否解除了冷却
@@ -395,11 +684,11 @@ func (p *Pool) Status(id string) (Status, bool) {
 }
 
 // Acquire 为模型选择账户并占用一个并发槽位，候选并发已满时等待槽位或 ctx 取消，选择顺序见 docs/development.md「选择账户」
-// session 非空时优先沿用粘连账户；skip 不为 nil 时跳过其返回 true 的账户；lowerTier 为真时同优先级内优先低套餐账户
-func (p *Pool) Acquire(ctx context.Context, model, session string, skip func(string) bool, lowerTier bool) (*Lease, error) {
+// session 非空时优先沿用粘连账户；skip 不为 nil 时跳过其返回 true 的账户；lowerTier 为真时同优先级内优先低套餐账户；unpaced 为真时不按额度配速排除账户
+func (p *Pool) Acquire(ctx context.Context, model, session string, skip func(string) bool, lowerTier, unpaced bool) (*Lease, error) {
 	for {
 		p.mu.Lock()
-		lease, err := p.pick(model, session, skip, lowerTier)
+		lease, err := p.pick(model, session, skip, lowerTier, unpaced)
 		if lease != nil || err != nil {
 			p.mu.Unlock()
 			return lease, err
@@ -425,7 +714,7 @@ func (p *Pool) Until(id string) time.Time {
 		if !ok {
 			continue
 		}
-		until := e.until(model, p.reserve)
+		until := p.until(e, model, now, false)
 		if !now.Before(until) {
 			return time.Time{}
 		}
@@ -436,18 +725,27 @@ func (p *Pool) Until(id string) time.Time {
 	return earliest
 }
 
-// pick 选出账户并占用槽位，有候选但并发全满时返回两个 nil
-func (p *Pool) pick(id, session string, skip func(string) bool, lowerTier bool) (*Lease, error) {
+// pick 选出账户并占用槽位，有候选但并发全满时返回两个 nil；unpaced 为真时不按额度配速排除账户
+func (p *Pool) pick(id, session string, skip func(string) bool, lowerTier, unpaced bool) (*Lease, error) {
 	now := p.now()
 	p.sweep(now)
 	var candidates []*entry
 	var earliest time.Time
+	paced, cooling := false, false
 	for _, e := range p.entries {
 		model, ok := e.model(id)
 		if !ok || skip != nil && skip(e.id) {
 			continue
 		}
-		if until := e.until(model, p.reserve); now.Before(until) {
+		until, limit := p.coolingUntil(e, model), time.Time{}
+		if !unpaced {
+			limit = p.pacedUntil(e.id, e.group(model), p.rule(p.overrides[e.id]), now)
+		}
+		cooling = cooling || now.Before(until)
+		if limit.After(until) {
+			until, paced = limit, true
+		}
+		if now.Before(until) {
 			if earliest.IsZero() || until.Before(earliest) {
 				earliest = until
 			}
@@ -456,7 +754,7 @@ func (p *Pool) pick(id, session string, skip func(string) bool, lowerTier bool) 
 		candidates = append(candidates, e)
 	}
 	if len(candidates) == 0 {
-		return nil, &CooldownError{Model: id, Until: earliest}
+		return nil, &CooldownError{Model: id, Until: earliest, Paced: paced, Cooling: cooling}
 	}
 	chosen := p.sticky(session, candidates, now)
 	if chosen == nil {
@@ -570,9 +868,20 @@ func (e *entry) model(id string) (antigravity.CatalogModel, bool) {
 	return antigravity.CatalogModel{}, false
 }
 
-// until 返回模型的不可用截止时间，取额度组冷却、模型冷却与额度耗尽的重置时间中最晚者
-func (e *entry) until(model antigravity.CatalogModel, reserve float64) time.Time {
-	until := e.exhausted(model, reserve)
+// until 返回账户对一个模型的不可用截止时间，取冷却与额度耗尽的截止时间与配速恢复时刻中最晚者；unpaced 为真时不算配速
+func (p *Pool) until(e *entry, model antigravity.CatalogModel, now time.Time, unpaced bool) time.Time {
+	until := p.coolingUntil(e, model)
+	if !unpaced {
+		if limit := p.pacedUntil(e.id, e.group(model), p.rule(p.overrides[e.id]), now); limit.After(until) {
+			until = limit
+		}
+	}
+	return until
+}
+
+// coolingUntil 返回账户对一个模型因冷却与额度耗尽的不可用截止时间，取额度组冷却、模型冷却与额度耗尽的重置时间中最晚者
+func (p *Pool) coolingUntil(e *entry, model antigravity.CatalogModel) time.Time {
+	until := e.exhausted(model, p.reserve)
 	for _, cooldown := range []time.Time{e.cooldown[e.group(model)], e.cooldown[model.ID]} {
 		if cooldown.After(until) {
 			until = cooldown

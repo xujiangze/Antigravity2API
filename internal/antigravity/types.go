@@ -158,6 +158,8 @@ type GenerateRequest struct {
 	Background bool `json:"-"`
 	// KeepAbnormalFinish 表示异常结束重新生成用完且没有输出时仍以该结束原因结束，供按官方形状输出的 Gemini 入口使用
 	KeepAbnormalFinish bool `json:"-"`
+	// PacingExempt 标记选账户时不看额度配速的请求（预热）
+	PacingExempt bool `json:"-"`
 }
 
 // Model 表示实时模型目录中的模型

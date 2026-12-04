@@ -342,7 +342,7 @@ func (s *Service) Generate(ctx context.Context, request antigravity.GenerateRequ
 				cancel()
 				acquire = idle
 			}
-			lease, err := s.pool.Acquire(acquire, model.ID, session.Cascade, skip(request, tried, s.store.Enabled), s.lowerTier(model))
+			lease, err := s.pool.Acquire(acquire, model.ID, session.Cascade, skip(request, tried, s.store.Enabled), s.lowerTier(model), request.PacingExempt)
 			if err != nil && avoid && deadline.Err() == nil {
 				avoid = false
 				delete(tried, again)

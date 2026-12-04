@@ -161,10 +161,10 @@ func (s *Service) hedgeLease(request antigravity.GenerateRequest, primary string
 	}
 	excluded := skip(request, tried, s.store.Enabled)
 	lowerTier := s.lowerTier(model)
-	if lease, err := s.pool.Acquire(now, model.ID, "", func(id string) bool { return excluded(id) || !idle[id] }, lowerTier); err == nil {
+	if lease, err := s.pool.Acquire(now, model.ID, "", func(id string) bool { return excluded(id) || !idle[id] }, lowerTier, false); err == nil {
 		return lease
 	}
-	if lease, err := s.pool.Acquire(now, model.ID, "", func(id string) bool { return id != primary }, lowerTier); err == nil {
+	if lease, err := s.pool.Acquire(now, model.ID, "", func(id string) bool { return id != primary }, lowerTier, false); err == nil {
 		return lease
 	}
 	return nil

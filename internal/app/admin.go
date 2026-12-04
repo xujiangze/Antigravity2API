@@ -49,6 +49,8 @@ func (s *server) admin() http.Handler {
 	mux.HandleFunc("POST /api/accounts/{id}/verify", s.verifyAccount)
 	mux.HandleFunc("POST /api/accounts/{id}/quota", s.refreshQuota)
 	mux.HandleFunc("DELETE /api/accounts/{id}/cooldowns/{scope}", s.clearCooldown)
+	mux.HandleFunc("POST /api/accounts/{id}/pacing/pause", s.pausePacing)
+	mux.HandleFunc("DELETE /api/accounts/{id}/pacing/pause", s.resumePacing)
 	mux.HandleFunc("POST /api/accounts/{id}/switch", s.switchAccount)
 	mux.HandleFunc("GET /api/accounts/{id}/models", s.listAccountModels)
 	mux.HandleFunc("POST /api/accounts/import", s.importAccounts)
@@ -142,7 +144,7 @@ func (s *server) findAccount(id string) (account, bool) {
 	return account{}, false
 }
 
-// updateAccount 启用或停用账户、设置账户代理、调度优先级、备注名与 AI 积分超额使用并在后台刷新账户池，代理变化的账户在刷新时重新初始化
+// updateAccount 启用或停用账户、设置账户代理、调度优先级、备注名、AI 积分超额使用与额度配速并在后台刷新账户池，代理变化的账户在刷新时重新初始化
 func (s *server) updateAccount(w http.ResponseWriter, r *http.Request) {
 	var input struct {
 		Enabled *bool `json:"enabled"`
@@ -154,6 +156,8 @@ func (s *server) updateAccount(w http.ResponseWriter, r *http.Request) {
 		Label *string `json:"label"`
 		// AICredits 为真时额度用尽后以 AI 积分继续生成
 		AICredits *bool `json:"ai_credits"`
+		// Pacing 给出时整体替换账户的额度配速设置
+		Pacing *pacingInput `json:"pacing"`
 	}
 	if err := decodeJSON(r, &input); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
@@ -163,6 +167,12 @@ func (s *server) updateAccount(w http.ResponseWriter, r *http.Request) {
 		*input.Proxy = strings.TrimSpace(*input.Proxy)
 		if err := config.ValidateProxy(*input.Proxy); err != nil && *input.Proxy != proxypool.Direct {
 			writeError(w, http.StatusBadRequest, "invalid_proxy", err.Error())
+			return
+		}
+	}
+	if input.Pacing != nil {
+		if err := validatePacing(*input.Pacing, s.live.Load().QuotaPacingHeadroomPercent); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_pacing", err.Error())
 			return
 		}
 	}
@@ -181,6 +191,15 @@ func (s *server) updateAccount(w http.ResponseWriter, r *http.Request) {
 		}
 		if input.AICredits != nil {
 			account.AICredits = *input.AICredits
+		}
+		if input.Pacing != nil {
+			account.PacingMode, account.PacingWindow, account.PacingPercent = auth.PacingInherit, 0, 0
+			switch input.Pacing.Mode {
+			case auth.PacingCustom:
+				account.PacingMode, account.PacingWindow, account.PacingPercent = auth.PacingCustom, input.Pacing.WindowHours, input.Pacing.Percent
+			case auth.PacingOff:
+				account.PacingMode = auth.PacingOff
+			}
 		}
 	})
 	if !ok {
@@ -209,6 +228,9 @@ func (s *server) updateAccount(w http.ResponseWriter, r *http.Request) {
 	}
 	if input.AICredits != nil {
 		slog.InfoContext(r.Context(), "账户 AI 积分超额使用已设置 | 开启="+strconv.FormatBool(stored.AICredits), "source", stored.ID)
+	}
+	if input.Pacing != nil {
+		slog.InfoContext(r.Context(), fmt.Sprintf("账户配速已设置 | 模式=%s | 窗口=%dh | 比例=%d%%", input.Pacing.Mode, stored.PacingWindow, stored.PacingPercent), "source", stored.ID)
 	}
 	s.refreshLater()
 	item, _ := s.findAccount(stored.ID)

@@ -45,7 +45,7 @@ func quota(reset time.Time, gemini5h, geminiWeekly, thirdParty5h, thirdPartyWeek
 // acquire 立即获取租约并在失败时终止测试
 func acquire(t *testing.T, pool *Pool, model, session string, exclude map[string]bool) *Lease {
 	t.Helper()
-	lease, err := pool.Acquire(context.Background(), model, session, func(id string) bool { return exclude[id] }, false)
+	lease, err := pool.Acquire(context.Background(), model, session, func(id string) bool { return exclude[id] }, false, false)
 	if err != nil {
 		t.Fatalf("Acquire(%s) 失败: %v", model, err)
 	}
@@ -62,7 +62,7 @@ func TestAcquireUsesAccountsWhoseCatalogHasModel(t *testing.T) {
 		t.Fatalf("租约 = %s %s，期望 claude-only 上的 claude-opus-5-5-high", lease.ID, lease.Model.ID)
 	}
 	var cooldown *CooldownError
-	if _, err := pool.Acquire(context.Background(), "claude-sonnet-4-6", "", nil, false); !errors.As(err, &cooldown) || !cooldown.Until.IsZero() {
+	if _, err := pool.Acquire(context.Background(), "claude-sonnet-4-6", "", nil, false, false); !errors.As(err, &cooldown) || !cooldown.Until.IsZero() {
 		t.Fatalf("不在目录中的模型返回 %v，期望无截止时间的 CooldownError", err)
 	}
 }
@@ -91,12 +91,12 @@ func TestAcquireWaitsForFreeSlot(t *testing.T) {
 	first := acquire(t, pool, "claude-opus-5-5-high", "", nil)
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
-	if _, err := pool.Acquire(ctx, "claude-opus-5-5-high", "", nil, false); !errors.Is(err, context.DeadlineExceeded) {
+	if _, err := pool.Acquire(ctx, "claude-opus-5-5-high", "", nil, false, false); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("并发已满时 Acquire 返回 %v，期望等待到 ctx 超时", err)
 	}
 	result := make(chan *Lease)
 	go func() {
-		lease, _ := pool.Acquire(context.Background(), "claude-opus-5-5-high", "", nil, false)
+		lease, _ := pool.Acquire(context.Background(), "claude-opus-5-5-high", "", nil, false, false)
 		result <- lease
 	}()
 	first.Release()
@@ -116,7 +116,7 @@ func TestLimitCoolsOnlyThatGroupUntilCooldownEnds(t *testing.T) {
 	pool.Set("a", models("gemini-4-argon-high", "claude-opus-5-5-high"))
 	pool.Limit("a", antigravity.QuotaGroupThirdParty, now.Add(time.Minute))
 	var cooldown *CooldownError
-	if _, err := pool.Acquire(context.Background(), "claude-opus-5-5-high", "", nil, false); !errors.As(err, &cooldown) || !cooldown.Until.Equal(now.Add(time.Minute)) {
+	if _, err := pool.Acquire(context.Background(), "claude-opus-5-5-high", "", nil, false, false); !errors.As(err, &cooldown) || !cooldown.Until.Equal(now.Add(time.Minute)) {
 		t.Fatalf("429 冷却中返回 %v，期望截止 %s 的 CooldownError", err, now.Add(time.Minute))
 	}
 	acquire(t, pool, "gemini-4-argon-high", "", nil).Release()
@@ -191,7 +191,7 @@ func TestAcquireSkipsExcludedAccounts(t *testing.T) {
 		t.Fatalf("排除 a 后选中 %s，期望 b", lease.ID)
 	}
 	var cooldown *CooldownError
-	if _, err := pool.Acquire(context.Background(), "claude-opus-5-5-high", "", func(string) bool { return true }, false); !errors.As(err, &cooldown) {
+	if _, err := pool.Acquire(context.Background(), "claude-opus-5-5-high", "", func(string) bool { return true }, false, false); !errors.As(err, &cooldown) {
 		t.Fatalf("全部排除时返回 %v，期望 CooldownError", err)
 	}
 }

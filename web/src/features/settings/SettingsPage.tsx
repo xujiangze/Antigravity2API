@@ -19,7 +19,7 @@ import { Tag } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { Card } from '@/components/ui/card'
-import { DurationInput } from '@/components/ui/duration-input'
+import { DurationInput, durationSeconds } from '@/components/ui/duration-input'
 import { FormRow } from '@/components/ui/form-row'
 import { Indicator } from '@/components/ui/indicator'
 import { Input, PasswordInput, Textarea } from '@/components/ui/input'
@@ -100,6 +100,10 @@ const fieldSection: Record<keyof SettingsForm, Section> = {
   FAKE_STREAM: 'scheduling',
   QUOTA_REFRESH_INTERVAL: 'scheduling',
   QUOTA_RESERVE_PERCENT: 'scheduling',
+  QUOTA_PACING: 'scheduling',
+  QUOTA_PACING_WINDOW: 'scheduling',
+  QUOTA_PACING_PERCENT: 'scheduling',
+  QUOTA_PACING_HEADROOM_PERCENT: 'scheduling',
   WEEKLY_QUOTA_WARMUP: 'scheduling',
   LOG_LEVEL: 'logging',
   LOG_FORMAT: 'logging',
@@ -365,17 +369,19 @@ function SettingsEditor({
   })
   const errors = form.formState.errors
   const dirty = Object.keys(form.formState.dirtyFields).length
-  const [tier, systemTemplate, userTemplate, mediaOutput, logFile, adminAuth] = useWatch({
-    control: form.control,
-    name: [
-      'SYSTEM_PROMPT',
-      'SYSTEM_PROMPT_TEMPLATE',
-      'SYSTEM_PROMPT_USER_TEMPLATE',
-      'MEDIA_OUTPUT',
-      'LOG_FILE',
-      'ADMIN_AUTH_ENABLED',
-    ],
-  })
+  const [tier, systemTemplate, userTemplate, mediaOutput, logFile, adminAuth, refreshInterval] =
+    useWatch({
+      control: form.control,
+      name: [
+        'SYSTEM_PROMPT',
+        'SYSTEM_PROMPT_TEMPLATE',
+        'SYSTEM_PROMPT_USER_TEMPLATE',
+        'MEDIA_OUTPUT',
+        'LOG_FILE',
+        'ADMIN_AUTH_ENABLED',
+        'QUOTA_REFRESH_INTERVAL',
+      ],
+    })
   const [remoteShown, setRemoteShown] = useState(false)
   const save = useSaveSettings()
   const invalidSections = new Set(
@@ -498,7 +504,7 @@ function SettingsEditor({
     )
   }
   const duration = (
-    key: 'REQUEST_TIMEOUT' | 'QUOTA_REFRESH_INTERVAL',
+    key: 'REQUEST_TIMEOUT' | 'QUOTA_REFRESH_INTERVAL' | 'QUOTA_PACING_WINDOW',
     label: string,
     hint: string,
   ) =>
@@ -534,7 +540,8 @@ function SettingsEditor({
       | 'ADMIN_AUTH_ENABLED'
       | 'WEEKLY_QUOTA_WARMUP'
       | 'NONSTREAM_KEEPALIVE'
-      | 'FAKE_STREAM',
+      | 'FAKE_STREAM'
+      | 'QUOTA_PACING',
     label: string,
     hint: string,
   ) =>
@@ -556,7 +563,12 @@ function SettingsEditor({
       </FormRow>,
     )
   const number = (
-    key: 'ACCOUNT_CONCURRENCY' | 'LOG_MAX_TOTAL_MB' | 'QUOTA_RESERVE_PERCENT',
+    key:
+      | 'ACCOUNT_CONCURRENCY'
+      | 'LOG_MAX_TOTAL_MB'
+      | 'QUOTA_RESERVE_PERCENT'
+      | 'QUOTA_PACING_PERCENT'
+      | 'QUOTA_PACING_HEADROOM_PERCENT',
     label: string,
     hint: string,
     min: number,
@@ -597,6 +609,8 @@ function SettingsEditor({
     )
   const keyCount = splitList(settings.values.API_KEYS).length
   const mappingCount = splitList(settings.values.MODEL_MAPPING).length
+  // refreshOff 为额度自动刷新已关闭，此时额度配速只能靠手动刷新更新
+  const refreshOff = durationSeconds(refreshInterval) === 0
 
   const body: Record<Section, ReactNode> = {
     about: null,
@@ -801,6 +815,17 @@ function SettingsEditor({
         {toggle('FAKE_STREAM', m.fakeStream, m.fakeStreamHint)}
         {duration('QUOTA_REFRESH_INTERVAL', m.quotaRefresh, m.quotaRefreshHint)}
         {number('QUOTA_RESERVE_PERCENT', m.quotaReserve, m.quotaReserveHint, 0, 99)}
+        {toggle('QUOTA_PACING', m.pacing, m.pacingHint)}
+        {refreshOff && (
+          <div className="border-t border-border py-4">
+            <Callout tone="warning" role="status">
+              {m.pacingRefreshOff}
+            </Callout>
+          </div>
+        )}
+        {duration('QUOTA_PACING_WINDOW', m.pacingWindow, m.pacingWindowHint)}
+        {number('QUOTA_PACING_PERCENT', m.pacingPercent, m.pacingPercentHint, 1, 100)}
+        {number('QUOTA_PACING_HEADROOM_PERCENT', m.pacingHeadroom, m.pacingHeadroomHint, 0, 99)}
         {toggle('WEEKLY_QUOTA_WARMUP', m.warmup, m.warmupHint)}
         <LinkRow
           label={m.mapping}

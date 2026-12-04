@@ -1,10 +1,17 @@
 import { z } from 'zod'
 
+import { durationSeconds } from '@/components/ui/duration-input'
 import { splitList } from '@/features/settings/queries'
 import type { Settings } from '@/features/settings/types'
 
 // goDuration 匹配 Go time.ParseDuration 接受的正数时长
 const goDuration = /^(\d+(\.\d+)?(ns|us|µs|ms|s|m|h))+$/
+
+// validPacingWindow 判断配速窗口为 1h 到 168h 的整小时时长
+function validPacingWindow(value: string) {
+  const seconds = durationSeconds(value)
+  return seconds >= 3600 && seconds <= 168 * 3600 && seconds % 3600 === 0
+}
 
 // validListen 判断 host:port 形式的监听地址，端口为 1 到 65535
 function validListen(value: string) {
@@ -62,6 +69,10 @@ interface SchemaMessages {
   errAdminPassword: string
   errMediaBase: string
   errHedge: string
+  errPacingWindow: string
+  errPacingPercent: string
+  errPacingHeadroom: string
+  errPacingHeadroomBelow: string
 }
 
 // settingsSchema 与 internal/config 的 Validate 规则一致，字段名即 .env 配置项，passwordSet 表示已保存过管理密码；API_KEYS 在接入页、MODEL_MAPPING 在模型页单独保存
@@ -96,6 +107,18 @@ export function settingsSchema(m: SchemaMessages, passwordSet: boolean) {
         .int(m.errReserve)
         .min(0, m.errReserve)
         .max(99, m.errReserve),
+      QUOTA_PACING: z.boolean(),
+      QUOTA_PACING_WINDOW: z.string().trim().refine(validPacingWindow, m.errPacingWindow),
+      QUOTA_PACING_PERCENT: z
+        .number({ error: m.errPacingPercent })
+        .int(m.errPacingPercent)
+        .min(1, m.errPacingPercent)
+        .max(100, m.errPacingPercent),
+      QUOTA_PACING_HEADROOM_PERCENT: z
+        .number({ error: m.errPacingHeadroom })
+        .int(m.errPacingHeadroom)
+        .min(0, m.errPacingHeadroom)
+        .max(99, m.errPacingHeadroom),
       WEEKLY_QUOTA_WARMUP: z.boolean(),
       LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error']),
       LOG_FORMAT: z.enum(['json', 'text']),
@@ -115,6 +138,13 @@ export function settingsSchema(m: SchemaMessages, passwordSet: boolean) {
       }
       if (value.ADMIN_AUTH_ENABLED && !passwordSet && !value.ADMIN_PASSWORD) {
         context.addIssue({ code: 'custom', path: ['ADMIN_PASSWORD'], message: m.errAdminPassword })
+      }
+      if (value.QUOTA_PACING_HEADROOM_PERCENT >= value.QUOTA_PACING_PERCENT) {
+        context.addIssue({
+          code: 'custom',
+          path: ['QUOTA_PACING_HEADROOM_PERCENT'],
+          message: m.errPacingHeadroomBelow,
+        })
       }
     })
 }
@@ -161,6 +191,10 @@ export function toForm(settings: Settings): SettingsForm {
     FAKE_STREAM: bool('FAKE_STREAM'),
     QUOTA_REFRESH_INTERVAL: v('QUOTA_REFRESH_INTERVAL'),
     QUOTA_RESERVE_PERCENT: num('QUOTA_RESERVE_PERCENT'),
+    QUOTA_PACING: bool('QUOTA_PACING'),
+    QUOTA_PACING_WINDOW: v('QUOTA_PACING_WINDOW'),
+    QUOTA_PACING_PERCENT: num('QUOTA_PACING_PERCENT'),
+    QUOTA_PACING_HEADROOM_PERCENT: num('QUOTA_PACING_HEADROOM_PERCENT'),
     WEEKLY_QUOTA_WARMUP: bool('WEEKLY_QUOTA_WARMUP'),
     LOG_LEVEL: v('LOG_LEVEL') as SettingsForm['LOG_LEVEL'],
     LOG_FORMAT: v('LOG_FORMAT') as SettingsForm['LOG_FORMAT'],

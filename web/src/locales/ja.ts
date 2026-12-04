@@ -174,6 +174,52 @@ export const messages: Catalog = {
     prioritySaved: '{email} の優先度を {priority} に設定しました',
     priorityFailed: '{email} の優先度を保存できませんでした：{message}',
     priorityTag: '優先度 {priority}',
+    pacingTag: 'ペーシング中',
+    pacingPausedTag: 'ペーシング一時停止',
+    pacingReason: '{group} はペーシング中、{time}\u2060に回復見込み',
+    pacingPausedReason: '{time} までペーシングを一時停止中',
+    pacing: 'クォータペーシング',
+    pacingHint:
+      'アカウントが 1 つのペーシングウィンドウ内で消費した週クォータが「ペーシング許容量 − ペーシング余裕」に達すると、ウィンドウ内の消費量が戻るまで、そのクォータグループのモデルへの新規リクエストをこのアカウントに振り分けなくなります。',
+    pacingStale:
+      'クォータのデータが古いため、ウィンドウ内の消費量が実際より少なく表示される可能性があります。',
+    pacingMode: 'モード',
+    pacingInherit: '全体設定を継承',
+    pacingCustom: 'カスタム',
+    pacingOff: 'オフ',
+    pacingWindow: 'ペーシングウィンドウ（時間）',
+    pacingWindowDecrease: 'ペーシングウィンドウを短くする',
+    pacingWindowIncrease: 'ペーシングウィンドウを長くする',
+    pacingMin: '最小値は {min} です',
+    pacingMax: '最大値は {max} です',
+    pacingWindowInvalid: '1～168 の整数を入力してください',
+    pacingPercent: 'ペーシング許容量（%）',
+    pacingPercentDecrease: 'ペーシング許容量を下げる',
+    pacingPercentIncrease: 'ペーシング許容量を上げる',
+    pacingPercentMin: 'ペーシング余裕 {headroom} より大きい値にしてください',
+    pacingPercentInvalid: 'ペーシング余裕 {headroom} より大きく 100 以下の整数を入力してください',
+    pacingSave: '保存',
+    pacingUnchanged: 'ペーシング設定は変更されていません',
+    pacingSaved: '{email} のクォータペーシングのモードを「{mode}」に設定しました',
+    pacingFailed: '{email} のクォータペーシングを保存できませんでした：{message}',
+    pacingEffective: '適用中の設定',
+    pacingEffectiveValue: '{window} / {percent}、余裕 {headroom}',
+    pacingInherited: '全体設定を継承：{setting}',
+    pacingRecover: '{time}\u2060に回復見込み',
+    pacingPause: '一時停止',
+    pacingPauseFor: '一時停止する長さ',
+    pacingMinutes: '{minutes} 分',
+    pacingHours: '{hours} 時間',
+    pacingPauseAction: 'ペーシングを一時停止',
+    pacingPauseTitle: '{email} のクォータペーシングを一時停止',
+    pacingPauseDescription:
+      '{duration} の間、このアカウントのクォータペーシングを一時停止します。一時停止中もリクエストは通常どおりこのアカウントに振り分けられ、ウィンドウ内の消費量も引き続き加算されます。終了時点でまだペーシングの境界に達している場合は、ペーシング中に戻ります。',
+    pacingPaused: '{email} のクォータペーシングを一時停止しました',
+    pacingPauseFailed: '{email} のクォータペーシングを一時停止できませんでした：{message}',
+    pacingPausedUntil: '{time} まで一時停止中',
+    pacingResume: 'ペーシングを再開',
+    pacingResumed: '{email} のクォータペーシングを再開しました',
+    pacingResumeFailed: '{email} のクォータペーシングを再開できませんでした：{message}',
     label: 'ラベル',
     labelHint: 'コンソールとトレイにのみ表示され、アカウントの区別に使います。',
     labelPlaceholder: '例：仕事用',
@@ -741,6 +787,10 @@ export const messages: Catalog = {
     weekly: '毎週',
     remaining: '残り {percent}',
     resetAt: '{time}にリセット',
+    pacingSpent:
+      'ペーシングウィンドウ {window} 内の消費量：週クォータの {spend}、ペーシング許容量 {percent}。許容量に近づくと新規リクエストの振り分けを停止します',
+    pacingPaced:
+      'ペーシングウィンドウ {window} 内の消費量：週クォータの {spend}、ペーシング許容量 {percent}。現在ペーシング中で、{time}\u2060に回復見込みです',
   },
   quotaHistory: {
     title: 'クォータの推移',
@@ -761,6 +811,7 @@ export const messages: Catalog = {
     failCapacity:
       'Google にこのモデルの空き容量が今ありません。時間をおいて再試行するか別のモデルを使ってください',
     failQuota: 'アカウントの割り当てを使い切りました。リセット後に再び使えます',
+    failPaced: 'アカウントがペーシング中です。回復後に再び使えます',
     failVerify: 'アカウントは先に Google で確認が必要です',
     failRejected:
       '上流がリクエスト内容を拒否しました。多くはシステムプロンプト中の一文が原因で、割り当ての問題ではありません',
@@ -1086,6 +1137,20 @@ export const messages: Catalog = {
     quotaReserve: '残すクォータの割合（%）',
     quotaReserveHint:
       'アカウントのクォータグループで 5 時間または毎週の残りの割合がこの値以下になると、その枠がリセットされるまでそのグループを振り分けから外します。0 の場合は使い切ったグループだけを外し、AI クレジットの超過利用をオンにしたアカウントはクォータを使い切ったあともクレジットで使い続けます。',
+    pacing: 'クォータペーシング',
+    pacingHint:
+      'アカウントが 1 つのペーシングウィンドウ内で消費した週クォータが「ペーシング許容量 − ペーシング余裕」に達すると、ウィンドウ内の消費量が戻るまで、そのクォータグループのモデルへの新規リクエストをこのアカウントに振り分けなくなります。アカウントの詳細でアカウントごとに上書きしたりオフにしたりできます。',
+    pacingWindow: 'ペーシングウィンドウ',
+    pacingWindowHint:
+      'クォータの消費量を数える期間の長さ（ローリング）。1h～168h の整数時間で指定します。',
+    pacingPercent: 'ペーシング許容量（%）',
+    pacingPercentHint:
+      '1 つのペーシングウィンドウ内で各クォータグループが消費できる週クォータの上限割合。',
+    pacingHeadroom: 'ペーシング余裕（%）',
+    pacingHeadroomHint:
+      'クォータは更新のたびにしか読み取られず、2 回の更新の間の消費量は見えません。余裕はこの分をカバーするもので、大きいほど保守的になります。',
+    pacingRefreshOff:
+      'クォータの自動更新がオフのため、ペーシングは手動更新でのみ更新され、ほとんど機能しません。',
     warmup: '週クォータのウォームアップ',
     warmupHint:
       'クォータを自動更新するたびに、毎週の枠がまだ始まっていない利用可能なアカウントから Hi を 1 件送り、今週の計測を開始します。同じアカウントの各クォータグループにつき 6 日に最大 1 回です。',
@@ -1138,6 +1203,10 @@ export const messages: Catalog = {
     errAdminPassword: 'リモートログインをオンにするにはパスワードを設定してください。',
     errMediaBase: 'http:// または https:// で始まるアドレスを入力するか、空欄にしてください。',
     errHedge: '1 以上の整数で秒数を入力してください。',
+    errPacingWindow: '1h～168h の整数時間を入力してください。',
+    errPacingPercent: '1～100 の整数を入力してください。',
+    errPacingHeadroom: '0～99 の整数を入力してください。',
+    errPacingHeadroomBelow: 'ペーシング余裕はペーシング許容量より小さくしてください。',
     adminDisabled: '「リモートアクセスにログインを必須にする」をオンにすると変更できます',
     logTotalDisabled: '「ログファイルに書き込む」をオンにすると変更できます',
     minReason: '最小値は {min} です',

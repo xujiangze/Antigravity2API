@@ -60,6 +60,8 @@ type account struct {
 	CreditMinimum *int64 `json:"credit_minimum,omitempty"`
 	// Device 是账户的设备档案
 	Device device `json:"device"`
+	// Pacing 是额度配速状态
+	Pacing pacing `json:"pacing"`
 }
 
 // device 是账户的设备档案及由它决定的主机名与 User-Agent
@@ -237,6 +239,7 @@ func (s *server) account(status service.AccountStatus, now time.Time) account {
 	if status.PaidTier != "" {
 		item.Tier = status.PaidTier
 	}
+	item.Pacing = s.pacing(status, now)
 	if !status.QuotaAt.IsZero() {
 		at := status.QuotaAt.UTC()
 		item.QuotaAt = &at

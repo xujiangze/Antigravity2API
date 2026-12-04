@@ -54,7 +54,20 @@ type Account struct {
 	CreditBalance string `json:"credit_balance,omitempty"`
 	// CreditMinimum 为以积分生成所需的最低余额
 	CreditMinimum string `json:"credit_minimum,omitempty"`
+	// PacingMode 为额度配速模式：未设置时跟随全局默认，custom 用 PacingWindow 与 PacingPercent，off 关闭配速
+	PacingMode string `json:"pacing_mode,omitempty"`
+	// PacingWindow 为自定义配速窗口的小时数，PacingMode 为 custom 时有效
+	PacingWindow int `json:"pacing_window,omitempty"`
+	// PacingPercent 为自定义配速比例的百分比，PacingMode 为 custom 时有效
+	PacingPercent int `json:"pacing_percent,omitempty"`
 }
+
+// 额度配速模式：PacingInherit 跟随全局默认，也是未设置时的取值；PacingCustom 用账户自己的配速窗口与配速比例；PacingOff 关闭配速
+const (
+	PacingInherit = ""
+	PacingCustom  = "custom"
+	PacingOff     = "off"
+)
 
 // Rank 返回账户套餐的等级：Ultra 为 2，Pro 为 1，其余为 0，有付费套餐时按付费套餐判断，与管理端套餐徽标一致
 func (a Account) Rank() int {

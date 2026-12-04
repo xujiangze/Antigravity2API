@@ -1,5 +1,9 @@
 import type { BadgeTone } from '@/components/ui/badge'
 import type { Account } from '@/features/accounts/types'
+import { cellBuckets, groupEntries, nameOf } from '@/features/quota/quota'
+import { formatDateTime, formatRelative, type Locale } from '@/lib/format'
+import { fill } from '@/lib/i18n'
+import type { Catalog } from '@/locales/zh-CN'
 
 // Status 是账户在界面上的状态，error 状态带验证链接时为 verify
 export type Status = 'ready' | 'cooling' | 'verify' | 'error' | 'disabled' | 'pending'
@@ -43,6 +47,76 @@ export function earliestCooldown(account: Account) {
   return entries.reduce((first, entry) =>
     Date.parse(entry[1]) < Date.parse(first[1]) ? entry : first,
   )
+}
+
+// pacingLine 返回账户在一个额度组显示的配速行：额度配速生效且该组有额度可显示时为该组的配速，否则为 undefined
+export function pacingLine(account: Account, group: string) {
+  if (!account.pacing.enabled || cellBuckets(account.quota, group).length === 0) return undefined
+  return account.pacing.groups[group]
+}
+
+// pacedGroups 返回账户当前配速中的额度组，按额度组的显示顺序；额度配速未生效时为空
+export function pacedGroups(account: Account) {
+  if (!account.pacing.enabled) return []
+  return groupEntries(account.pacing.groups).filter(([, group]) => group.paced)
+}
+
+// pacingPausedUntil 返回账户配速暂停的截止时刻，未暂停或已到期时为 undefined
+export function pacingPausedUntil(account: Account, now: Date) {
+  const until = account.pacing.paused_until
+  return until && Date.parse(until) > now.getTime() ? until : undefined
+}
+
+// hasPacingNote 判断账户的额度配速是否有要在原因行说明的内容：配速暂停，或有额度组配速中
+export function hasPacingNote(account: Account, now: Date) {
+  return pacingPausedUntil(account, now) !== undefined || pacedGroups(account).length > 0
+}
+
+// PacingNote 是一个配速中额度组的说明：text 为整句，name 与 time 为其中的额度组名与预计恢复的时间，供原因行把时间排成不换行的一段
+export interface PacingNote {
+  group: string
+  name: string
+  time: string
+  text: string
+}
+
+// PacingNotes 是账户额度配速的说明文字：paused 为配速暂停的说明，paced 为各配速中额度组的说明
+export interface PacingNotes {
+  paused: string
+  paced: PacingNote[]
+}
+
+// pacingNotes 返回账户额度配速的说明：配速暂停时为暂停截止时间，否则为各配速中额度组的名称与预计恢复时间；没有可说明的内容时两项为空
+export function pacingNotes(
+  account: Account,
+  now: Date,
+  m: Catalog['accounts'],
+  q: Catalog['quota'],
+  locale: Locale,
+): PacingNotes {
+  const paused = pacingPausedUntil(account, now)
+  if (paused) {
+    return {
+      // 时间里的空格换成不换行空格，日期与时刻不拆到两行
+      paused: fill(m.pacingPausedReason, {
+        time: formatDateTime(new Date(paused), now, locale).replaceAll(' ', '\u00a0'),
+      }),
+      paced: [],
+    }
+  }
+  return {
+    paused: '',
+    paced: pacedGroups(account).map(([group, pacing]) => {
+      const name = nameOf(q, group)
+      const time = pacing.until ? formatRelative(new Date(pacing.until), now, locale) : ''
+      return {
+        group,
+        name,
+        time,
+        text: time ? fill(m.pacingReason, { group: name, time }) : name + ' ' + m.pacingTag,
+      }
+    }),
+  }
 }
 
 // creditsShort 判断账户开启了 AI 积分超额使用但积分余额低于最低余额，此时超额使用不会生效
