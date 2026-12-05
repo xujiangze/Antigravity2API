@@ -663,6 +663,9 @@ export const messages: Catalog = {
     failed: '로그인하지 못했습니다: {message}',
     showPassword: '비밀번호 표시',
     hidePassword: '비밀번호 숨기기',
+    remember: '{duration} 로그인 유지',
+    rememberHint:
+      '이 기간 동안은 다시 로그인할 필요가 없으며 서비스를 재시작해도 유지됩니다. 공용 기기에서는 선택하지 마세요.',
   },
   logs: {
     title: '로그',
@@ -1101,6 +1104,7 @@ export const messages: Catalog = {
     unitSeconds: '초',
     unitMinutes: '분',
     unitHours: '시간',
+    unitDays: '일',
     unitOf: '{name} 단위',
     keepalive: '비스트리밍 연결 유지',
     keepaliveHint:
@@ -1152,6 +1156,22 @@ export const messages: Catalog = {
     adminPassword: '새 비밀번호',
     adminPasswordHint: '비워 두면 현재 비밀번호가 유지됩니다.',
     adminPasswordSet: '설정됨. 비워 두면 유지됩니다',
+    rememberTimeout: '로그인 유지 기간',
+    rememberTimeoutHint:
+      '원격 로그인에서 "로그인 유지"를 선택했을 때 로그인 시점부터 로그인 상태를 유지하는 기간입니다. 서비스를 재시작해도 유지됩니다. 0을 입력하면 끕니다. 변경하면 모든 기기에서 다시 로그인해야 합니다.',
+    logoutOthers: '다른 기기 로그아웃',
+    logoutOthersHint:
+      '다른 기기의 관리 로그인(유지 중인 로그인 포함)을 모두 종료합니다. 이 브라우저는 로그인 상태가 유지됩니다.',
+    logoutOthersLocalHint:
+      '모든 기기의 관리 로그인(유지 중인 로그인 포함)을 종료합니다. 로컬 액세스는 로그인이 필요 없어 영향을 받지 않습니다.',
+    logoutOthersAction: '다른 기기 로그아웃',
+    logoutOthersCount: '다른 세션 {count}개',
+    logoutOthersNone: '다른 세션 없음',
+    logoutOthersTitle: '다른 기기를 로그아웃할까요?',
+    logoutOthersDescription:
+      '다른 기기에서 유지 중인 로그인과 아직 유효한 세션이 모두 종료되어 다시 로그인해야 합니다.',
+    logoutOthersCancel: '취소',
+    logoutOthersDone: '다른 기기를 로그아웃했습니다',
     decrease: '줄이기',
     increase: '늘리기',
     unsaved: '저장하지 않은 변경사항 {count}개',
@@ -1176,6 +1196,7 @@ export const messages: Catalog = {
     errReserve: '0~99 사이의 정수를 입력하세요.',
     errAdminUser: '원격 로그인을 켜려면 사용자 이름이 필요합니다.',
     errAdminPassword: '원격 로그인을 켜려면 비밀번호를 설정해야 합니다.',
+    errRememberTimeout: '0 또는 2160h 이하의 기간을 입력하세요.',
     errMediaBase: 'http:// 또는 https://로 시작하는 주소를 입력하거나 비워 두세요.',
     errHedge: '1 이상의 정수(초)를 입력하세요.',
     errPacingWindow: '1h~168h의 정수 시간을 입력하세요.',

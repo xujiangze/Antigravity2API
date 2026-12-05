@@ -669,6 +669,9 @@ export const messages: Catalog = {
     failed: 'Sign-in failed: {message}',
     showPassword: 'Show password',
     hidePassword: 'Hide password',
+    remember: 'Stay signed in for {duration}',
+    rememberHint:
+      'No need to sign in again during this period, even after the service restarts. Avoid this on shared devices.',
   },
   logs: {
     title: 'Logs',
@@ -1109,6 +1112,7 @@ export const messages: Catalog = {
     unitSeconds: 'seconds',
     unitMinutes: 'minutes',
     unitHours: 'hours',
+    unitDays: 'days',
     unitOf: '{name} unit',
     keepalive: 'Non-streaming keepalive',
     keepaliveHint:
@@ -1160,6 +1164,22 @@ export const messages: Catalog = {
     adminPassword: 'New password',
     adminPasswordHint: 'Leave empty to keep the current password.',
     adminPasswordSet: 'Set. Leave empty to keep it',
+    rememberTimeout: 'Remembered sign-in duration',
+    rememberTimeoutHint:
+      'How long a sign-in stays valid when "Stay signed in" is selected at remote sign-in, counted from the sign-in and kept across service restarts. Enter 0 to turn it off. Changing it signs every device out.',
+    logoutOthers: 'Sign out other devices',
+    logoutOthersHint:
+      'Ends every admin sign-in on other devices, including remembered ones. This browser stays signed in.',
+    logoutOthersLocalHint:
+      'Ends every admin sign-in on all devices, including remembered ones. Local access needs no sign-in and is not affected.',
+    logoutOthersAction: 'Sign out other devices',
+    logoutOthersCount: '{count} other sessions',
+    logoutOthersNone: 'No other sessions',
+    logoutOthersTitle: 'Sign out other devices?',
+    logoutOthersDescription:
+      'Remembered sign-ins and sessions still valid on other devices end, and they must sign in again.',
+    logoutOthersCancel: 'Cancel',
+    logoutOthersDone: 'Signed out other devices',
     decrease: 'Decrease',
     increase: 'Increase',
     unsaved: 'Unsaved changes: {count}',
@@ -1184,6 +1204,7 @@ export const messages: Catalog = {
     errReserve: 'Enter a whole number from 0 to 99.',
     errAdminUser: 'Remote sign-in needs a username.',
     errAdminPassword: 'Remote sign-in needs a password.',
+    errRememberTimeout: 'Enter 0 or a duration no longer than 2160h.',
     errMediaBase: 'Enter an address starting with http:// or https://, or leave it empty.',
     errHedge: 'Enter a whole number of seconds, 1 or more.',
     errPacingWindow: 'Enter a whole-hour duration from 1h to 168h.',

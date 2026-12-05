@@ -99,7 +99,7 @@ func Serve(ctx context.Context, live *atomic.Pointer[config.Config], deps Deps) 
 	boot := *live.Load()
 	s := &server{
 		ctx: ctx, live: live, boot: boot, deps: deps, ledger: deps.Ledger, events: newHub(), started: time.Now().UTC(),
-		auth: newAdminAuth(boot), refreshes: make(chan struct{}, 1),
+		auth: newAdminAuth(boot, boot.RuntimeDir), refreshes: make(chan struct{}, 1),
 	}
 	s.logins = &logins{server: s, items: map[string]*login{}}
 	s.updater = newSelfUpdater(s)
@@ -107,6 +107,7 @@ func Serve(ctx context.Context, live *atomic.Pointer[config.Config], deps Deps) 
 	previous := slog.Default()
 	slog.SetDefault(slog.New(slog.NewMultiHandler(deps.Logger.Handler(), s.events.handler(deps.Logger.Leveler(), s.ledger))))
 	defer slog.SetDefault(previous)
+	s.auth.restore()
 	s.updater.removeReplaced()
 	for _, invalid := range boot.Invalid {
 		slog.Warn(fmt.Sprintf("配置项取值无效，按默认值运行 | 配置项=%s | 原因=%s", invalid.Key, invalid.Reason), "source", "service")

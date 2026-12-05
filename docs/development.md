@@ -208,7 +208,7 @@ HTTP 请求
 | `MODEL_MAPPING` | 每项以最后一个 `:` 分成别名与模型 ID，两边各去掉首尾空白 |
 | `API_KEY_ACCOUNTS` | 每项以最后一个 `:` 分成 API key 与账户，账户以 `\|` 分隔、去重 |
 | `API_KEY_NAMES` | 每项以最后一个 `:` 分成 API key 与备注名，两边各去掉首尾空白 |
-| `REQUEST_TIMEOUT`、`QUOTA_REFRESH_INTERVAL`、`QUOTA_PACING_WINDOW` | Go 时长，例如 `30s`、`5m`；`QUOTA_REFRESH_INTERVAL` 另接受 `0` |
+| `REQUEST_TIMEOUT`、`QUOTA_REFRESH_INTERVAL`、`QUOTA_PACING_WINDOW`、`ADMIN_REMEMBER_TIMEOUT` | Go 时长，例如 `30s`、`5m`；`QUOTA_REFRESH_INTERVAL` 与 `ADMIN_REMEMBER_TIMEOUT` 另接受 `0` |
 | 布尔项（`NONSTREAM_KEEPALIVE`、`FAKE_STREAM`、`QUOTA_PACING`、`WEEKLY_QUOTA_WARMUP`、`LOG_FILE`、`REQUEST_LOG_BODIES`、`ADMIN_AUTH_ENABLED`） | Go `strconv.ParseBool`，见表下 |
 | 整数项（`ACCOUNT_CONCURRENCY`、`QUOTA_RESERVE_PERCENT`、`QUOTA_PACING_PERCENT`、`QUOTA_PACING_HEADROOM_PERCENT`、`LOG_MAX_TOTAL_MB`） | 十进制整数，其他值报错 |
 | `MEDIA_OUTPUT`、`FIRST_EVENT_HEDGE`、`LOG_LEVEL`、`LOG_FORMAT` | 去掉首尾空白后转小写 |
@@ -246,6 +246,7 @@ HTTP 请求
 | `LOG_FORMAT` | `json`、`text` |
 | `LOG_MAX_TOTAL_MB` | 不小于 20 |
 | `ADMIN_AUTH_ENABLED` | 为 true 时 `ADMIN_USERNAME` 与 `ADMIN_PASSWORD` 非空 |
+| `ADMIN_REMEMBER_TIMEOUT` | 0 或不超过 `2160h` 的时长 |
 
 - 账户代理同样只接受 `http`、`https`、`socks5` URL，另接受 `direct`
 
@@ -266,7 +267,7 @@ HTTP 请求
 
 - 运行配置随之替换，`LISTEN`、`AUTH_DIR` 与 `RUNTIME_DIR` 保持启动值，启动时给出 `--proxy` 时运行配置的 `PROXY` 保持该值，其余项在下一次请求生效
 - 日志级别、格式、日志文件与正文保存立即切换
-- 管理登录配置变化时撤销全部管理会话
+- 管理登录配置（`ADMIN_AUTH_ENABLED`、`ADMIN_USERNAME`、`ADMIN_PASSWORD`、`ADMIN_REMEMBER_TIMEOUT`）变化时撤销全部管理会话，包括记住的登录
 - 代理池换成新的 `PROXY` 列表并请求一次检测
 - `REJECTED_RULES` 立即与上游拒绝句列表合并并对后续请求生效
 
@@ -412,6 +413,7 @@ HTTP 请求
 | `warmups.json` | 各账户各每周额度桶最近一次唤醒时间 |
 | `cooldowns.json` | 各账户未到期的冷却，服务重启后恢复 |
 | `pacing.json` | 各账户未到期的额度配速暂停，服务重启后恢复 |
+| `admin-sessions.json` | 记住的登录（会话令牌的哈希与到期时间），服务重启后恢复 |
 | `.updaterId` | 版本检查使用的更新器标识 |
 
 运行目录的生命周期与说明：
@@ -421,6 +423,7 @@ HTTP 请求
 - `files/` 与 `media/`：Files 到期与清理见 [协议参考](protocol.md) 的 Files；`media/` 总量超过 1 GiB 时从最久未使用的文件起删除
 - `catalogs/<账户>.json` 与 `hub/<账户>.json`：账户删除后在下一次刷新账户池时删除
 - `rejected.txt`：从 GitHub 下载的上游拒绝句列表版本高于内置列表时读入并覆盖生效
+- `admin-sessions.json`：启动时管理登录配置的指纹与落盘时一致才读回，不一致时落盘的会话作废并把文件改写为当前配置下的空列表（之后配置改回原值也不会再恢复）；文件不存在时没有记住的登录，读不出或内容无效时当作没有并写一条 WARN；登录、退出登录、退出其他设备与管理登录配置变化时经临时文件原子替换（权限 0600），每次写入前去掉已到期的会话，管理登录配置变化后文件一定是空列表
 
 运行目录中的 JSON 文件：
 
@@ -431,6 +434,7 @@ HTTP 请求
 | `warmups.json` | `{"<账户>": {"<额度桶 ID>": "<RFC 3339 时间>"}}` |
 | `cooldowns.json` | `{"<账户>": {"<额度组或模型 ID>": "<RFC 3339 截止时间>"}}` |
 | `pacing.json` | `{"<账户>": "<RFC 3339 截止时间>"}` |
+| `admin-sessions.json` | `{"fingerprint": "<管理登录配置的 SHA-256>", "sessions": [{"hash": "<会话令牌的 SHA-256>", "expires": "<RFC 3339 到期时间>"}]}` |
 
 - `catalogs/<账户>.json` 按公开目录的顺序，每项为 `fetchAvailableModels` 的条目字段加 `id`、`agent`（Agent 模型为 true，否则省略）与 `kind`（`image`、`transcription` 或 `tab`，普通条目省略，含义见协议参考“`fetchAvailableModels` 顶层字段”）；文件无法解析时跳过该账户保存的目录
 - `hub/<账户>.json` 的 `marketplaces` 按目录名保存插件市场目录缓存与刷新时间；未选定过模型时省略 `model`，无缓存时省略 `marketplaces`
@@ -830,16 +834,18 @@ HTTP 请求
 - 只接受同源请求：`Sec-Fetch-Site: cross-site` 或 `Origin` 与 `Host` 不一致时返回 403 `admin_origin_forbidden`，带 `Origin` 时消息写出 `Origin` 与 `Host` 的值；反向代理原样转发 `Host`（nginx 为 `proxy_set_header Host $http_host`）
 - 本机回环访问免登录：对端地址是回环 IP，`Host` 的主机部分为 `localhost`（不区分大小写）或回环 IP（如 `localhost:8017`、`127.0.0.1:8017`、`[::1]:8017`），且没有 `X-Forwarded-For`、`Forwarded`、`X-Real-IP`
 - 远程访问需要 `ADMIN_AUTH_ENABLED=true`，否则返回 401 `admin_remote_disabled`；未登录返回 401 `admin_login_required`
-- 会话 Cookie `antigravity_admin`：12 小时，`Path=/api`、HttpOnly、SameSite=Strict，经 TLS 或 `X-Forwarded-Proto: https` 时带 Secure；会话结束时取消该会话的进行中管理请求
+- 会话 Cookie `antigravity_admin`：`Path=/api`、HttpOnly、SameSite=Strict，经 TLS 或 `X-Forwarded-Proto: https` 时带 Secure；会话结束时取消该会话的进行中管理请求。未选择记住登录时有效期 12 小时且只存在于内存，服务重启后失效；登录时带 `"remember":true` 且 `ADMIN_REMEMBER_TIMEOUT` 大于 0 时是记住的登录，自登录起 `ADMIN_REMEMBER_TIMEOUT` 内有效、不随使用顺延，并写入运行目录的 `admin-sessions.json`，服务重启后恢复（设计见 [ADR 0005](adr/0005-remembered-login.md)）
+- 会话以令牌的 SHA-256 为键，内存与落盘都不保存令牌原文；落盘的记住的登录只在管理登录配置的指纹不变时读回；写盘失败时登录照常成功，会话在本次运行内有效，并写一条 WARN
 - 同一客户端 IP 一分钟内登录失败 5 次后返回 429 `login_rate_limited`，`Retry-After: 60`
 - 响应带 `Cache-Control: no-store`；错误体为 `{"error":{"code","message"}}`；未知路由返回 404 `not_found`，消息为 `管理 API 不存在: <方法> <路径>`
 - 请求的 `Accept-Encoding` 含 gzip 时，`application/json`、`text/csv` 与 `text/event-stream` 响应以 gzip 压缩（`klauspost/compress` 的 `gzhttp`），不足 1 KiB 的 JSON 与 CSV 响应不压缩；事件流的每条事件写出后立即送出
 
 | 方法与路径 | 作用 |
 | --- | --- |
-| `GET /api/session` | 是否开启登录、当前请求是否可访问 |
-| `POST /api/session` | 用户名与密码登录 |
+| `GET /api/session` | 是否开启登录、当前请求是否可访问、记住登录时长与其他会话数 |
+| `POST /api/session` | 用户名与密码登录，可选择记住登录 |
 | `DELETE /api/session` | 退出登录 |
+| `DELETE /api/sessions` | 退出其他设备：撤销除当前会话外的全部管理会话，本机访问时撤销全部 |
 | `GET /api/status` | 宿主、版本、监听地址、启动时间、模拟的客户端版本、官方最新版本 |
 | `GET /api/update`、`POST /api/update` | 本程序的最新发行版本与在线更新，见第 6 节 |
 | `GET /api/proxies` | 代理池中每个代理的地址（密码替换为 `xxxxx`）、是否可用、检测时间、延迟、错误与绑定的账户 |
@@ -896,9 +902,10 @@ HTTP 请求
 
 | 接口 | 请求体 / 查询 | 成功响应 | 错误 |
 | --- | --- | --- | --- |
-| `GET /api/session` | — | `{"enabled","authenticated","local"}` | — |
-| `POST /api/session` | `{"username","password"}` | `{"enabled":true,"authenticated":true}`（设 Cookie） | 400 `invalid_request`、`admin_auth_disabled`，401 `invalid_credentials`，429 `login_rate_limited` |
+| `GET /api/session` | — | `{"enabled","authenticated","local","remember_timeout","other_sessions"}` | — |
+| `POST /api/session` | `{"username","password","remember"}`（`remember` 省略时为 false） | 同 `GET /api/session`，其中 `enabled`、`authenticated` 为 true（设 Cookie） | 400 `invalid_request`、`admin_auth_disabled`，401 `invalid_credentials`，429 `login_rate_limited` |
 | `DELETE /api/session` | — | 204（清 Cookie） | — |
+| `DELETE /api/sessions` | — | 204 | — |
 | `GET /api/status` | — | `{"host","version","listen","reserved_listen","started_at","client_version","latest_version"}` | — |
 | `GET /api/update` | 可选 `?refresh=1` | `{"current","latest","available","mode","notes","url","published_at","checked_at","error","updating","progress","log_dir"}` | 502 `update_check_failed` |
 | `POST /api/update` | — | 202，同 `GET /api/update` | 409 `update_conflict`，502 `update_failed` |
@@ -942,7 +949,8 @@ HTTP 请求
 接口字段与行为补充：
 
 - 通用：请求体不是合法 JSON 时返回 400 `invalid_request`
-- `/api/session` 与 `/api/status`：`local` 表示本机回环访问；`listen` 为实际监听地址，`reserved_listen` 未改用端口时为空串，`latest_version` 未读到时为空串
+- `/api/session` 与 `/api/status`：`local` 表示本机回环访问；`listen` 为实际监听地址，`reserved_listen` 未改用端口时为空串，`latest_version` 未读到时为空串；`remember_timeout` 是记住登录时长的秒数，0 表示不提供记住登录；`other_sessions` 是除当前请求的会话外仍有效的管理会话数，本机访问时为全部
+- `POST /api/session` 带 `"remember":true` 且 `ADMIN_REMEMBER_TIMEOUT` 大于 0 时签发记住的登录，Cookie 的 `Max-Age` 为记住登录时长，否则 `Max-Age` 为 12 小时
 - `/api/update`：空值字段省略；`updating` 为真时 `progress` 为 `{"stage","downloaded","total"}`，`stage` 依次为 `download`、`verify`、`install`、`restart`；详见[在线更新](#在线更新)
 - `/api/paths`：`path` 按工作目录解析相对路径，不存在时取最近的已存在上级目录，`roots` 列出文件系统根；`files` 为逗号分隔扩展名（不区分大小写，省略时只列目录）。响应中子目录在前（以点开头者排在其余子目录之后），匹配扩展名且不以点开头的文件在后并带 `"file":true` 与字节数，各自按名称排序；根目录的 `parent` 为 `roots`
 - `/api/paths/places`：`name` 依次为 `downloads`、`desktop`、`documents`、`home`，只列存在的文件夹；Windows 取已知文件夹，Linux 读 `~/.config/user-dirs.dirs`，其余为主文件夹下的 `Downloads`、`Desktop`、`Documents`
@@ -1190,7 +1198,7 @@ HTTP 请求
 | 系统提示 `prompt` | `SYSTEM_PROMPT`、原文预览、`SYSTEM_PROMPT_TEMPLATE`、`SYSTEM_PROMPT_USER_TEMPLATE`、上游拒绝句列表状态（立即更新、查看列表）、`REJECTED_RULES` |
 | 调度 `scheduling` | `ROUTING_STRATEGY`、`PREFER_LOWER_TIER_MODELS`、`ACCOUNT_CONCURRENCY`、`REQUEST_TIMEOUT`、`FIRST_EVENT_HEDGE`、`FIRST_EVENT_HEDGE_MODELS`、`NONSTREAM_KEEPALIVE`、`FAKE_STREAM`、`QUOTA_REFRESH_INTERVAL`、`QUOTA_RESERVE_PERCENT`、`QUOTA_PACING`、`QUOTA_PACING_WINDOW`、`QUOTA_PACING_PERCENT`、`QUOTA_PACING_HEADROOM_PERCENT`、`WEEKLY_QUOTA_WARMUP`、模型映射（链接到 `/models/mapping`） |
 | 日志 `logging` | `LOG_LEVEL`、`LOG_FORMAT`、`LOG_FILE`、`LOG_MAX_TOTAL_MB`、`REQUEST_LOG_BODIES` |
-| 远程访问 `remote` | `ADMIN_AUTH_ENABLED`、`ADMIN_USERNAME`、`ADMIN_PASSWORD`（已设置时输入框为空并显示占位） |
+| 远程访问 `remote` | `ADMIN_AUTH_ENABLED`、`ADMIN_USERNAME`、`ADMIN_PASSWORD`（已设置时输入框为空并显示占位）、`ADMIN_REMEMBER_TIMEOUT`（单位为小时或天，开启登录后可改）、“退出其他设备”（显示其他会话数，确认后 `DELETE /api/sessions`；没有其他会话时不能点） |
 | 关于 `about` | 版本与在线更新、宿主、监听地址、API 地址、启动时间、模拟的客户端版本与官方最新版本、许可证、主页、发行页 |
 
 | 数字项 | 加减按钮范围 | 可提交的值 |
@@ -1233,7 +1241,7 @@ HTTP 请求
 
 - 外壳先读 `GET /api/session`，`authenticated` 为 false 时以替换历史的方式转到 `/login?next=<原路径与查询>`
 - 任一查询返回 401 时重新读取会话，会话无效即转到登录页；查询遇到 5xx 时重试 2 次，4xx 与网络错误不重试
-- 登录页：`enabled` 为 false 时只显示开启方法；提交 `POST /api/session`，401 显示用户名或密码错误，429 显示一分钟后再试；成功后转到 `next`（不以 `/` 开头时转到 `/`），已登录时直接转到 `next`
+- 登录页：`enabled` 为 false 时只显示开启方法；提交 `POST /api/session`，401 显示用户名或密码错误，429 显示一分钟后再试；成功后转到 `next`（不以 `/` 开头时转到 `/`），已登录时直接转到 `next`；`remember_timeout` 大于 0 时显示“记住登录 <时长>”勾选框，默认不勾选，勾选时提交 `remember: true`，时长是整天时写作天、否则是整小时时写作小时、否则写作分钟
 - 顶栏导航为仪表盘、账户、接入、模型、请求、设置；仪表盘只在路径为 `/` 时高亮，其余按路径前缀高亮；“退出登录”只在开启登录且已登录时显示，`DELETE /api/session` 后转到 `/login`
 - 登录后订阅 `/api/events`（`web/src/app/events.ts`）：
   - 初始快照：连接建立后依次收到账户列表、最近日志与进行中请求，以 `ready` 结束；日志与进行中请求在收到 `ready` 时一次写入（日志按 `entry.time === first.time && entry.message === first.message` 匹配已有日志，命中时接在其后并截断至最近 2000 条，否则以快照为准；进行中请求以快照替换）

@@ -9,11 +9,13 @@ export interface Status {
   latest_version: string
 }
 
-// Session 对应 internal/app 的 sessionState，local 表示页面运行在服务所在的电脑上
+// Session 对应 internal/app 的 sessionState，local 表示页面运行在服务所在的电脑上，remember_timeout 是记住登录时长的秒数（0 表示不提供记住登录），other_sessions 是除当前会话外仍有效的管理会话数，本机访问时为全部
 export interface Session {
   enabled: boolean
   authenticated: boolean
   local: boolean
+  remember_timeout: number
+  other_sessions: number
 }
 
 // UpdateStatus 对应 GET /api/update，mode 为 binary（可在线更新）、container（随镜像更新）或 development（源码构建），log_dir 为服务日志目录的绝对路径

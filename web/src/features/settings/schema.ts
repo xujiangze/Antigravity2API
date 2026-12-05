@@ -13,6 +13,11 @@ function validPacingWindow(value: string) {
   return seconds >= 3600 && seconds <= 168 * 3600 && seconds % 3600 === 0
 }
 
+// validRememberTimeout 判断记住登录时长为 0 或不超过 2160h 的正时长
+function validRememberTimeout(value: string) {
+  return value === '0' || (goDuration.test(value) && durationSeconds(value) <= 2160 * 3600)
+}
+
 // validListen 判断 host:port 形式的监听地址，端口为 1 到 65535
 function validListen(value: string) {
   const match = /^(\[[0-9a-fA-F:.]+\]|[^\s:[\]]*):(\d{1,5})$/.exec(value)
@@ -67,6 +72,7 @@ interface SchemaMessages {
   errReserve: string
   errAdminUser: string
   errAdminPassword: string
+  errRememberTimeout: string
   errMediaBase: string
   errHedge: string
   errPacingWindow: string
@@ -131,6 +137,7 @@ export function settingsSchema(m: SchemaMessages, passwordSet: boolean) {
       ADMIN_AUTH_ENABLED: z.boolean(),
       ADMIN_USERNAME: z.string().trim(),
       ADMIN_PASSWORD: z.string(),
+      ADMIN_REMEMBER_TIMEOUT: z.string().trim().refine(validRememberTimeout, m.errRememberTimeout),
     })
     .superRefine((value, context) => {
       if (value.ADMIN_AUTH_ENABLED && !value.ADMIN_USERNAME) {
@@ -204,6 +211,7 @@ export function toForm(settings: Settings): SettingsForm {
     ADMIN_AUTH_ENABLED: bool('ADMIN_AUTH_ENABLED'),
     ADMIN_USERNAME: v('ADMIN_USERNAME'),
     ADMIN_PASSWORD: '',
+    ADMIN_REMEMBER_TIMEOUT: v('ADMIN_REMEMBER_TIMEOUT'),
   }
 }
 

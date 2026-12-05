@@ -35,6 +35,7 @@ func (s *server) admin() http.Handler {
 	mux.HandleFunc("GET /api/session", s.getSession)
 	mux.HandleFunc("POST /api/session", s.login)
 	mux.HandleFunc("DELETE /api/session", s.logout)
+	mux.HandleFunc("DELETE /api/sessions", s.logoutOthers)
 	mux.HandleFunc("GET /api/status", s.getStatus)
 	mux.HandleFunc("GET /api/update", s.getUpdate)
 	mux.HandleFunc("GET /api/proxies", s.listProxies)

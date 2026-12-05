@@ -98,6 +98,19 @@ export function formatDuration(ms: number, locale: Locale) {
   return unit(ms / 3_600_000, 'hour', 1)
 }
 
+// formatSpan 把秒数输出为天、小时、分钟或秒中最长的整单位，单位写出全称，如“30 天”“36 小时”“30 days”
+export function formatSpan(seconds: number, locale: Locale) {
+  let pair: [unit: NonNullable<Intl.NumberFormatOptions['unit']>, seconds: number] = ['second', 1]
+  if (seconds % 86400 === 0) pair = ['day', 86400]
+  else if (seconds % 3600 === 0) pair = ['hour', 3600]
+  else if (seconds % 60 === 0) pair = ['minute', 60]
+  const [unit, size] = pair
+  return spaced(
+    numberFormat(locale, { style: 'unit', unit, unitDisplay: 'long' }).format(seconds / size),
+    locale,
+  )
+}
+
 // formatElapsed 以整秒输出已经过的时长，满 1 分钟时输出分与秒，如“41 秒”“2 分钟 5 秒”
 export function formatElapsed(ms: number, locale: Locale) {
   const total = Math.max(0, Math.floor(ms / 1000))

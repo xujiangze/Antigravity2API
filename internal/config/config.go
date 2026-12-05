@@ -73,6 +73,7 @@ var Keys = []string{
 	"ADMIN_AUTH_ENABLED",
 	"ADMIN_USERNAME",
 	"ADMIN_PASSWORD",
+	"ADMIN_REMEMBER_TIMEOUT",
 }
 
 // RestartKeys 是重启服务后才生效的配置项，其余项保存后下一次请求生效
@@ -104,6 +105,9 @@ const LogFileMB = 10
 
 // MaxPacingWindow 是配速窗口与账户自定义配速窗口的上限，周额度最长计时一周，更长的窗口没有意义
 const MaxPacingWindow = 7 * 24 * time.Hour
+
+// MaxAdminRememberTimeout 是记住登录时长的上限
+const MaxAdminRememberTimeout = 90 * 24 * time.Hour
 
 // Config 保存服务的全部配置
 type Config struct {
@@ -172,6 +176,8 @@ type Config struct {
 	AdminAuthEnabled     bool
 	AdminUsername        string
 	AdminPassword        string
+	// AdminRememberTimeout 是记住登录时长，即勾选记住登录后管理会话自登录起的有效期，为 0 时不提供记住登录
+	AdminRememberTimeout time.Duration
 	// QuotaReservePercent 是额度保留比例，额度组剩余比例不高于它时调度视为该组耗尽
 	QuotaReservePercent int
 	// QuotaPacing 为真时启用额度配速：账户在一个配速窗口内消耗的每周额度达到配速比例减配速提前量时，调度不再向它分配该额度组的新请求
@@ -236,6 +242,7 @@ func Default() Config {
 		LogFile:                    true,
 		LogMaxTotalMB:              500,
 		AdminUsername:              "admin",
+		AdminRememberTimeout:       30 * 24 * time.Hour,
 	}
 }
 
@@ -383,6 +390,7 @@ func (c *Config) Set(values map[string]string) error {
 	if value, ok := values["ADMIN_PASSWORD"]; ok {
 		c.AdminPassword = value
 	}
+	duration("ADMIN_REMEMBER_TIMEOUT", &c.AdminRememberTimeout)
 	return err
 }
 
@@ -436,6 +444,7 @@ func (c Config) Values() map[string]string {
 		"ADMIN_AUTH_ENABLED":            strconv.FormatBool(c.AdminAuthEnabled),
 		"ADMIN_USERNAME":                c.AdminUsername,
 		"ADMIN_PASSWORD":                c.AdminPassword,
+		"ADMIN_REMEMBER_TIMEOUT":        formatDuration(c.AdminRememberTimeout),
 	}
 }
 
@@ -619,6 +628,12 @@ var checks = []struct {
 	{[]string{"ADMIN_AUTH_ENABLED"}, func(c Config) error {
 		if c.AdminAuthEnabled && (c.AdminUsername == "" || c.AdminPassword == "") {
 			return fmt.Errorf("开启 ADMIN_AUTH_ENABLED 需要 ADMIN_USERNAME 与 ADMIN_PASSWORD")
+		}
+		return nil
+	}},
+	{[]string{"ADMIN_REMEMBER_TIMEOUT"}, func(c Config) error {
+		if c.AdminRememberTimeout < 0 || c.AdminRememberTimeout > MaxAdminRememberTimeout {
+			return fmt.Errorf("ADMIN_REMEMBER_TIMEOUT 必须是 0 或不超过 2160h 的时长")
 		}
 		return nil
 	}},

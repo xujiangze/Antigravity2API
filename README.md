@@ -250,6 +250,7 @@ GET    /ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateCon
 ### 管理端与服务状态
 
 - **访问与登录**：浏览器打开 `http://127.0.0.1:8017/` 进入管理端（接口位于 `/api/*`）；本机回环地址免登录，设置 `ADMIN_AUTH_ENABLED=true`、`ADMIN_USERNAME` 与 `ADMIN_PASSWORD` 后可从其他设备登录
+- **记住登录**：远程登录时勾选“记住登录”，登录状态自登录起在 `ADMIN_REMEMBER_TIMEOUT`（默认 30 天，最长 90 天）内有效，服务重启后仍然有效；不勾选时 12 小时后、服务重启后需要重新登录。时长在设置页“远程访问”修改，填 `0` 关闭；同一处可“退出其他设备”。用户名、密码或该时长修改后，所有设备都需要重新登录。公共设备上不要勾选
 - **反向代理**：经反向代理访问时原样转发 `Host`（如 nginx `proxy_set_header Host $http_host;`），管理端按访问域名识别远程访问并要求登录
 - **配置生效**：设置页保存的配置写回 `.env`；`LISTEN`、`AUTH_DIR` 与 `RUNTIME_DIR` 重启生效，其余项下一次请求生效
 - **在线更新**：设置页“关于”显示 GitHub 最新发行版，确认后经 `PROXY` 下载对应平台发行包、校验 SHA-256、替换程序并重启；Docker 部署随镜像更新
@@ -357,6 +358,7 @@ Google 会直接拒绝系统提示中含某些客户端身份句与说明文字�
 | `ADMIN_AUTH_ENABLED` | 远程访问管理端时的登录 | `false` |
 | `ADMIN_USERNAME` | 管理端用户名 | `admin` |
 | `ADMIN_PASSWORD` | 管理端密码 | 空 |
+| `ADMIN_REMEMBER_TIMEOUT` | 勾选“记住登录”后登录状态保持有效的时长，`0` 关闭 | `720h` |
 
 - `LISTEN`：端口被 Windows 保留时改用其后第一个可用端口，管理端顶部显示实际地址
 - `API_KEY_ACCOUNTS`：绑定了账户的 key 仅使用这些账户

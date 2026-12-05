@@ -589,5 +589,19 @@
   "额度桶=%s": "Compartiment de quota={0}",
   "风控引擎未启用": "Le moteur de contrôle des risques n'est pas activé",
   "：Origin 为 %s，Host 为 %s，经反向代理访问时原样转发 Host": ": Origin vaut {0}, Host vaut {1}, transmettre Host tel quel lors d’un accès via un proxy inverse",
-  "；写回账户失败：%v": "; Échec de la réécriture du compte: {0}"
+  "；写回账户失败：%v": "; Échec de la réécriture du compte: {0}",
+  "ADMIN_REMEMBER_TIMEOUT 必须是 0 或不超过 2160h 的时长": "ADMIN_REMEMBER_TIMEOUT doit être 0 ou une durée d’au plus 2160h",
+  "保存记住的登录失败": "Échec de l’enregistrement de la connexion mémorisée",
+  "保存记住的登录失败 | 错误=%v": "Échec de l’enregistrement de la connexion mémorisée | Erreur={0}",
+  "退出其他管理会话": "Autres sessions de la console terminées",
+  "退出其他管理会话 | 数量=%d": "Autres sessions de la console terminées | Nombre={0}",
+  "管理端退出登录": "Déconnexion de la console",
+  "管理端登录": "Connexion à la console",
+  "管理端登录 | 记住=%t | 来源=%s": "Connexion à la console | Mémorisée={0} | Source={1}",
+  "管理端登录失败": "Échec de la connexion à la console",
+  "管理端登录失败 | 来源=%s": "Échec de la connexion à la console | Source={0}",
+  "来源=%s": "Source={0}",
+  "记住=%t": "Mémorisée={0}",
+  "读取记住的登录失败": "Échec de la lecture des connexions mémorisées",
+  "读取记住的登录失败 | 错误=%v": "Échec de la lecture des connexions mémorisées | Erreur={0}"
 }

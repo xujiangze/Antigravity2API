@@ -34,7 +34,7 @@ func TestValidatePacing(t *testing.T) {
 func TestPacingProjection(t *testing.T) {
 	cfg := config.Default()
 	cfg.QuotaRefreshInterval = 15 * time.Minute
-	s := newAuthServer(cfg)
+	s := newAuthServer(t, cfg)
 	now := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
 	reset := now.Add(time.Hour)
 	status := service.AccountStatus{QuotaAt: now.Add(-time.Hour)}

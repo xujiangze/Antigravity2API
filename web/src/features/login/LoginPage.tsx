@@ -1,24 +1,27 @@
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { useForm } from 'react-hook-form'
+import { Controller, useForm } from 'react-hook-form'
 import { Navigate, useNavigate, useSearchParams } from 'react-router'
 import { z } from 'zod'
 
 import { Header } from '@/app/Header'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
+import { Checkbox } from '@/components/ui/checkbox'
 import { Field } from '@/components/ui/field'
 import { Input, PasswordInput } from '@/components/ui/input'
 import { Loading } from '@/components/ui/states'
 import { sessionKey, useSession } from '@/features/service/queries'
 import type { Session } from '@/features/service/types'
 import { api, ApiError } from '@/lib/api'
-import { fill, useMessages } from '@/lib/i18n'
+import { formatSpan } from '@/lib/format'
+import { fill, useI18n, useMessages } from '@/lib/i18n'
 
-// LoginPage 是远程访问时的管理登录
+// LoginPage 是远程访问时的管理登录，服务提供记住登录时可以勾选在一段时间内保持登录
 export function LoginPage() {
   const m = useMessages('login')
   const app = useMessages('app')
+  const { locale } = useI18n()
   const client = useQueryClient()
   const navigate = useNavigate()
   const [params] = useSearchParams()
@@ -27,10 +30,11 @@ export function LoginPage() {
   const schema = z.object({
     username: z.string().trim().min(1, m.required),
     password: z.string().min(1, m.required),
+    remember: z.boolean(),
   })
   const form = useForm<z.infer<typeof schema>>({
     resolver: zodResolver(schema),
-    defaultValues: { username: '', password: '' },
+    defaultValues: { username: '', password: '', remember: false },
   })
   const login = useMutation({
     mutationFn: (credentials: z.infer<typeof schema>) =>
@@ -52,6 +56,8 @@ export function LoginPage() {
   if (session.isPending) return <Loading label={app.loading} />
   if (session.data?.authenticated) return <Navigate to={next} replace />
   const errors = form.formState.errors
+  // remember 是记住登录时长，为 0 时服务不提供记住登录，不显示勾选框
+  const remember = session.data?.remember_timeout ?? 0
   return (
     <div className="flex min-h-dvh flex-col safe-x">
       <Header minimal />
@@ -97,6 +103,33 @@ export function LoginPage() {
                   {...form.register('password')}
                 />
               </Field>
+              {remember > 0 && (
+                <Controller
+                  control={form.control}
+                  name="remember"
+                  render={({ field }) => (
+                    <div className="flex flex-col gap-2">
+                      <label
+                        htmlFor="remember"
+                        className="flex cursor-pointer items-center gap-2 text-sm"
+                      >
+                        <Checkbox
+                          id="remember"
+                          aria-describedby="remember-hint"
+                          checked={field.value}
+                          onCheckedChange={(checked) => {
+                            field.onChange(checked === true)
+                          }}
+                        />
+                        {fill(m.remember, { duration: formatSpan(remember, locale) })}
+                      </label>
+                      <p id="remember-hint" className="text-sm text-foreground-muted">
+                        {m.rememberHint}
+                      </p>
+                    </div>
+                  )}
+                />
+              )}
               {errors.root && (
                 <p role="alert" className="text-sm text-error-text">
                   {errors.root.message}

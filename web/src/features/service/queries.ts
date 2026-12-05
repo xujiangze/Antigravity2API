@@ -19,6 +19,15 @@ export function useSession() {
   return useQuery({ queryKey: sessionKey, queryFn: () => api<Session>('/api/session') })
 }
 
+// useLogoutOthers 撤销除当前会话外的全部管理会话，本机访问时撤销全部，成功后重新读取会话状态
+export function useLogoutOthers() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: () => api('/api/sessions', { method: 'DELETE' }),
+    onSuccess: () => void client.invalidateQueries({ queryKey: sessionKey }),
+  })
+}
+
 // updateKey 是在线更新状态的查询键
 const updateKey = ['update'] as const
 

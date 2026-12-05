@@ -677,6 +677,9 @@ export const messages: Catalog = {
     failed: 'ログインに失敗しました：{message}',
     showPassword: 'パスワードを表示',
     hidePassword: 'パスワードを隠す',
+    remember: '{duration}ログイン状態を保持',
+    rememberHint:
+      'この期間中は再ログイン不要で、サービスの再起動後も有効です。共有デバイスでは選択しないでください。',
   },
   logs: {
     title: 'ログ',
@@ -1124,6 +1127,7 @@ export const messages: Catalog = {
     unitSeconds: '秒',
     unitMinutes: '分',
     unitHours: '時間',
+    unitDays: '日',
     unitOf: '{name} の単位',
     keepalive: '非ストリーミングのキープアライブ',
     keepaliveHint:
@@ -1177,6 +1181,22 @@ export const messages: Catalog = {
     adminPassword: '新しいパスワード',
     adminPasswordHint: '空欄のままにすると現在のパスワードを維持します。',
     adminPasswordSet: '設定済み（空欄なら変更しません）',
+    rememberTimeout: 'ログイン状態の保持期間',
+    rememberTimeoutHint:
+      'リモートログインで「ログイン状態を保持」を選んだときに、ログインから数えてログイン状態を保つ期間です。サービスの再起動後も有効です。0 で無効になります。変更するとすべてのデバイスで再ログインが必要になります。',
+    logoutOthers: '他のデバイスからログアウト',
+    logoutOthersHint:
+      '他のデバイスの管理ログイン（保持中のものを含む）をすべて終了します。このブラウザーはログイン状態が保たれます。',
+    logoutOthersLocalHint:
+      'すべてのデバイスの管理ログイン（保持中のものを含む）を終了します。ローカルアクセスはログイン不要のため影響ありません。',
+    logoutOthersAction: '他のデバイスからログアウト',
+    logoutOthersCount: '他のセッション {count} 件',
+    logoutOthersNone: '他のセッションはありません',
+    logoutOthersTitle: '他のデバイスからログアウトしますか？',
+    logoutOthersDescription:
+      '他のデバイスで保持中のログインと有効なセッションはすべて終了し、再ログインが必要になります。',
+    logoutOthersCancel: 'キャンセル',
+    logoutOthersDone: '他のデバイスからログアウトしました',
     decrease: '減らす',
     increase: '増やす',
     unsaved: '未保存の変更が {count} 件あります',
@@ -1201,6 +1221,7 @@ export const messages: Catalog = {
     errReserve: '0～99 の整数を入力してください。',
     errAdminUser: 'リモートログインをオンにするにはユーザー名が必要です。',
     errAdminPassword: 'リモートログインをオンにするにはパスワードを設定してください。',
+    errRememberTimeout: '0、または 2160h 以下の時間長を入力してください。',
     errMediaBase: 'http:// または https:// で始まるアドレスを入力するか、空欄にしてください。',
     errHedge: '1 以上の整数で秒数を入力してください。',
     errPacingWindow: '1h～168h の整数時間を入力してください。',

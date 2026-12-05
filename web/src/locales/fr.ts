@@ -686,6 +686,9 @@ export const messages: Catalog = {
     failed: 'Échec de la connexion : {message}',
     showPassword: 'Afficher le mot de passe',
     hidePassword: 'Masquer le mot de passe',
+    remember: 'Rester connecté pendant {duration}',
+    rememberHint:
+      'Aucune reconnexion nécessaire pendant cette période, même après un redémarrage du service. Ne cochez pas cette option sur un appareil partagé.',
   },
   logs: {
     title: 'Journaux',
@@ -1137,6 +1140,7 @@ export const messages: Catalog = {
     unitSeconds: 'secondes',
     unitMinutes: 'minutes',
     unitHours: 'heures',
+    unitDays: 'jours',
     unitOf: 'Unité de {name}',
     keepalive: 'Maintien des requêtes sans streaming',
     keepaliveHint:
@@ -1190,6 +1194,22 @@ export const messages: Catalog = {
     adminPassword: 'Nouveau mot de passe',
     adminPasswordHint: 'Laisser vide pour conserver le mot de passe actuel.',
     adminPasswordSet: 'Défini. Laisser vide pour le conserver',
+    rememberTimeout: 'Durée de la connexion mémorisée',
+    rememberTimeoutHint:
+      'Durée de validité de la connexion, comptée depuis la connexion, quand « Rester connecté » est coché à la connexion à distance. Elle survit au redémarrage du service. Saisissez 0 pour la désactiver. Toute modification déconnecte tous les appareils.',
+    logoutOthers: 'Déconnecter les autres appareils',
+    logoutOthersHint:
+      'Met fin à toutes les connexions d’administration sur les autres appareils, y compris mémorisées. Ce navigateur reste connecté.',
+    logoutOthersLocalHint:
+      'Met fin à toutes les connexions d’administration sur tous les appareils, y compris mémorisées. L’accès local ne nécessite pas de connexion et n’est pas concerné.',
+    logoutOthersAction: 'Déconnecter les autres appareils',
+    logoutOthersCount: '{count} autres sessions',
+    logoutOthersNone: 'Aucune autre session',
+    logoutOthersTitle: 'Déconnecter les autres appareils ?',
+    logoutOthersDescription:
+      'Les connexions mémorisées et les sessions encore valides sur les autres appareils prennent fin ; il faudra se reconnecter.',
+    logoutOthersCancel: 'Annuler',
+    logoutOthersDone: 'Autres appareils déconnectés',
     decrease: 'Diminuer',
     increase: 'Augmenter',
     unsaved: 'Modifications non enregistrées : {count}',
@@ -1215,6 +1235,7 @@ export const messages: Catalog = {
     errReserve: 'Saisissez un nombre entier de 0 à 99.',
     errAdminUser: 'La connexion à distance exige un nom d’utilisateur.',
     errAdminPassword: 'La connexion à distance exige un mot de passe.',
+    errRememberTimeout: 'Saisissez 0 ou une durée d’au plus 2160h.',
     errMediaBase: 'Saisissez une adresse commençant par http:// ou https://, ou laissez vide.',
     errHedge: 'Saisissez un nombre entier de secondes, 1 ou plus.',
     errPacingWindow: 'Saisissez une durée en heures entières, de 1h à 168h.',

@@ -19,7 +19,7 @@ import { Tag } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { Card } from '@/components/ui/card'
-import { DurationInput, durationSeconds } from '@/components/ui/duration-input'
+import { DurationInput, durationSeconds, type DurationUnits } from '@/components/ui/duration-input'
 import { FormRow } from '@/components/ui/form-row'
 import { Indicator } from '@/components/ui/indicator'
 import { Input, PasswordInput, Textarea } from '@/components/ui/input'
@@ -35,6 +35,7 @@ import { DirectoryPicker } from '@/features/files/FileBrowser'
 import { useModels } from '@/features/models/queries'
 import { kindOf } from '@/features/models/types'
 import { AboutSection } from '@/features/settings/AboutSection'
+import { LogoutOthersRow } from '@/features/settings/LogoutOthers'
 import {
   PromptPreviewDialog,
   PromptTemplateFields,
@@ -113,6 +114,7 @@ const fieldSection: Record<keyof SettingsForm, Section> = {
   ADMIN_AUTH_ENABLED: 'remote',
   ADMIN_USERNAME: 'remote',
   ADMIN_PASSWORD: 'remote',
+  ADMIN_REMEMBER_TIMEOUT: 'remote',
 }
 
 // restartKeys 是 internal/config 的 RestartKeys，重启服务后才生效
@@ -503,10 +505,16 @@ function SettingsEditor({
       </FormRow>,
     )
   }
+  // duration 是时长输入行；units 缺省为秒、分钟、小时，disabledReason 非空时禁用并在悬停时说明原因
   const duration = (
-    key: 'REQUEST_TIMEOUT' | 'QUOTA_REFRESH_INTERVAL' | 'QUOTA_PACING_WINDOW',
+    key:
+      | 'REQUEST_TIMEOUT'
+      | 'QUOTA_REFRESH_INTERVAL'
+      | 'QUOTA_PACING_WINDOW'
+      | 'ADMIN_REMEMBER_TIMEOUT',
     label: string,
     hint: string,
+    { units, disabledReason }: { units?: DurationUnits; disabledReason?: string | false } = {},
   ) =>
     lock(
       key,
@@ -521,14 +529,17 @@ function SettingsEditor({
           control={form.control}
           name={key}
           render={({ field }) => (
-            <DurationInput
-              {...describe(key)}
-              value={field.value}
-              onChange={field.onChange}
-              onBlur={field.onBlur}
-              units={{ s: m.unitSeconds, m: m.unitMinutes, h: m.unitHours }}
-              unitLabel={fill(m.unitOf, { name: label })}
-            />
+            <Tooltip disabledReason={disabledReason}>
+              <DurationInput
+                {...describe(key)}
+                value={field.value}
+                onChange={field.onChange}
+                onBlur={field.onBlur}
+                disabled={Boolean(disabledReason)}
+                units={units ?? { s: m.unitSeconds, m: m.unitMinutes, h: m.unitHours }}
+                unitLabel={fill(m.unitOf, { name: label })}
+              />
+            </Tooltip>
           )}
         />
       </FormRow>,
@@ -612,6 +623,12 @@ function SettingsEditor({
   // refreshOff 为额度自动刷新已关闭，此时额度配速只能靠手动刷新更新
   const refreshOff = durationSeconds(refreshInterval) === 0
 
+  // remoteInvalid 表示远程访问分区有配置项校验失败，此时桌面端也展开该分区
+  const remoteInvalid = [
+    errors.ADMIN_USERNAME,
+    errors.ADMIN_PASSWORD,
+    errors.ADMIN_REMEMBER_TIMEOUT,
+  ].some(Boolean)
   const body: Record<Section, ReactNode> = {
     about: null,
     service: (
@@ -893,7 +910,7 @@ function SettingsEditor({
       </>
     ),
     remote:
-      isDesktop && !remoteShown && !errors.ADMIN_USERNAME && !errors.ADMIN_PASSWORD ? (
+      isDesktop && !remoteShown && !remoteInvalid ? (
         <div className="py-4">
           <Button
             size="sm"
@@ -934,6 +951,11 @@ function SettingsEditor({
               </Tooltip>
             </FormRow>,
           )}
+          {duration('ADMIN_REMEMBER_TIMEOUT', m.rememberTimeout, m.rememberTimeoutHint, {
+            units: { h: m.unitHours, d: m.unitDays },
+            disabledReason: !adminAuth && m.adminDisabled,
+          })}
+          <LogoutOthersRow />
         </>
       ),
   }

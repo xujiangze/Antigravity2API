@@ -112,6 +112,8 @@ INFO  service  账户池刷新完成 | 耗时=40.272s
 | 保存 `cooldowns.json` 失败 | `保存冷却失败 \| 错误=...` | WARN | `service` |
 | 保存 `pacing.json` 失败 | `保存配速暂停失败 \| 错误=...` | WARN | `service` |
 | 保存 `warmups.json` 失败 | `保存周额度唤醒记录失败 \| 错误=...` | WARN | `service` |
+| 启动时读取 `admin-sessions.json` 失败 | `读取记住的登录失败 \| 错误=...` | WARN | `service` |
+| 保存 `admin-sessions.json` 失败 | `保存记住的登录失败 \| 错误=...` | WARN | `service` |
 | 上传或媒体目录回收失败 | `回收上传文件失败` / `媒体目录回收失败` / `刷新媒体文件使用时间失败` | WARN | `service`（无 `source`） |
 | 桌面版缺少 WebView2 运行时 | `没有找到 WebView2 运行时，管理端在默认浏览器中打开` | WARN | `service`（无 `source`） |
 | Linux 桌面环境无系统托盘 | `桌面环境没有系统托盘，托盘图标在系统托盘可用后出现` | INFO | `service`（无 `source`） |
@@ -274,11 +276,16 @@ INFO  account@example.com  事件流恢复 | 模型=gemini-3.8-flash-high | 停�
 | `手动预热完成 \| 模型=... \| 耗时=...ms` | INFO | 账户 |
 | `手动预热失败 \| 模型=... \| 耗时=...ms \| 错误=...` | WARN | 账户 |
 | `服务配置已保存 \| 变更=...` | INFO | `service` |
+| `管理端登录 \| 记住=true/false \| 来源=...` | INFO | `service` |
+| `管理端登录失败 \| 来源=...` | WARN | `service` |
+| `管理端退出登录` | INFO | `service` |
+| `退出其他管理会话 \| 数量=...` | INFO | `service` |
 | `管理端停止请求 \| 请求=...` | WARN | `request` |
 | `请求记录已导出 \| 文件=...` | INFO | `service` |
 | `请求记录导出失败 \| 错误=...` | ERROR | `service` |
 
 - 账户代理在日志中显示时密码替换为 `xxxxx`，跟随全局时为 `跟随全局`
+- 管理端登录的 `来源` 是直连客户端的 IP（经反向代理时为反代地址）；登录被限流（429）时只有访问日志，`退出其他管理会话` 只在确实撤销了会话时写
 - 命令行的 `login`、`import` 与 `switch` 只向终端输出
 
 在线更新（`source=service`）：

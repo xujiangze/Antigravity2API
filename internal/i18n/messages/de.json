@@ -589,5 +589,19 @@
   "额度桶=%s": "Kontingent-Bucket={0}",
   "风控引擎未启用": "Risikokontroll-Engine ist nicht aktiviert",
   "：Origin 为 %s，Host 为 %s，经反向代理访问时原样转发 Host": ": Origin ist {0}, Host ist {1}; bei Zugriff über einen Reverse-Proxy Host unverändert weiterleiten",
-  "；写回账户失败：%v": "; Zurückschreiben des Kontos fehlgeschlagen: {0}"
+  "；写回账户失败：%v": "; Zurückschreiben des Kontos fehlgeschlagen: {0}",
+  "ADMIN_REMEMBER_TIMEOUT 必须是 0 或不超过 2160h 的时长": "ADMIN_REMEMBER_TIMEOUT muss 0 oder eine Dauer von höchstens 2160h sein",
+  "保存记住的登录失败": "Speichern der gemerkten Anmeldung fehlgeschlagen",
+  "保存记住的登录失败 | 错误=%v": "Speichern der gemerkten Anmeldung fehlgeschlagen | Fehler={0}",
+  "退出其他管理会话": "Andere Konsolensitzungen beendet",
+  "退出其他管理会话 | 数量=%d": "Andere Konsolensitzungen beendet | Anzahl={0}",
+  "管理端退出登录": "Abmeldung von der Konsole",
+  "管理端登录": "Anmeldung bei der Konsole",
+  "管理端登录 | 记住=%t | 来源=%s": "Anmeldung bei der Konsole | Gemerkt={0} | Quelle={1}",
+  "管理端登录失败": "Anmeldung bei der Konsole fehlgeschlagen",
+  "管理端登录失败 | 来源=%s": "Anmeldung bei der Konsole fehlgeschlagen | Quelle={0}",
+  "来源=%s": "Quelle={0}",
+  "记住=%t": "Gemerkt={0}",
+  "读取记住的登录失败": "Lesen der gemerkten Anmeldungen fehlgeschlagen",
+  "读取记住的登录失败 | 错误=%v": "Lesen der gemerkten Anmeldungen fehlgeschlagen | Fehler={0}"
 }

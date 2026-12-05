@@ -589,5 +589,19 @@
   "额度桶=%s": "Quota bucket={0}",
   "风控引擎未启用": "Risk-control engine is not enabled",
   "：Origin 为 %s，Host 为 %s，经反向代理访问时原样转发 Host": ": Origin is {0}, Host is {1}; forward Host unchanged when behind a reverse proxy",
-  "；写回账户失败：%v": "; failed to write back account: {0}"
+  "；写回账户失败：%v": "; failed to write back account: {0}",
+  "ADMIN_REMEMBER_TIMEOUT 必须是 0 或不超过 2160h 的时长": "ADMIN_REMEMBER_TIMEOUT must be 0 or a duration no longer than 2160h",
+  "保存记住的登录失败": "Failed to save remembered sign-in",
+  "保存记住的登录失败 | 错误=%v": "Failed to save remembered sign-in | Error={0}",
+  "退出其他管理会话": "Other console sessions ended",
+  "退出其他管理会话 | 数量=%d": "Other console sessions ended | Count={0}",
+  "管理端退出登录": "Console sign-out",
+  "管理端登录": "Console sign-in",
+  "管理端登录 | 记住=%t | 来源=%s": "Console sign-in | Remembered={0} | Source={1}",
+  "管理端登录失败": "Console sign-in failed",
+  "管理端登录失败 | 来源=%s": "Console sign-in failed | Source={0}",
+  "来源=%s": "Source={0}",
+  "记住=%t": "Remembered={0}",
+  "读取记住的登录失败": "Failed to read remembered sign-ins",
+  "读取记住的登录失败 | 错误=%v": "Failed to read remembered sign-ins | Error={0}"
 }

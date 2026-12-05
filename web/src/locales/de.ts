@@ -682,6 +682,9 @@ export const messages: Catalog = {
     failed: 'Anmeldung fehlgeschlagen: {message}',
     showPassword: 'Passwort anzeigen',
     hidePassword: 'Passwort ausblenden',
+    remember: '{duration} angemeldet bleiben',
+    rememberHint:
+      'In diesem Zeitraum ist keine erneute Anmeldung nötig, auch nach einem Neustart des Dienstes. Aktivieren Sie dies nicht auf geteilten Geräten.',
   },
   logs: {
     title: 'Protokolle',
@@ -1133,6 +1136,7 @@ export const messages: Catalog = {
     unitSeconds: 'Sekunden',
     unitMinutes: 'Minuten',
     unitHours: 'Stunden',
+    unitDays: 'Tage',
     unitOf: 'Einheit für {name}',
     keepalive: 'Anfragen ohne Streaming offen halten',
     keepaliveHint:
@@ -1185,6 +1189,22 @@ export const messages: Catalog = {
     adminPassword: 'Neues Passwort',
     adminPasswordHint: 'Leer lassen, um das aktuelle Passwort zu behalten.',
     adminPasswordSet: 'Festgelegt. Leer lassen, um es zu behalten',
+    rememberTimeout: 'Dauer der gemerkten Anmeldung',
+    rememberTimeoutHint:
+      'Wie lange eine Anmeldung gültig bleibt, wenn beim Fernzugriff „Angemeldet bleiben“ gewählt ist – gezählt ab der Anmeldung, auch über einen Neustart des Dienstes hinweg. 0 schaltet die Funktion aus. Eine Änderung meldet alle Geräte ab.',
+    logoutOthers: 'Andere Geräte abmelden',
+    logoutOthersHint:
+      'Beendet alle Admin-Anmeldungen auf anderen Geräten, einschließlich gemerkter Anmeldungen. Dieser Browser bleibt angemeldet.',
+    logoutOthersLocalHint:
+      'Beendet alle Admin-Anmeldungen auf allen Geräten, einschließlich gemerkter Anmeldungen. Der lokale Zugriff braucht keine Anmeldung und ist nicht betroffen.',
+    logoutOthersAction: 'Andere Geräte abmelden',
+    logoutOthersCount: '{count} andere Sitzungen',
+    logoutOthersNone: 'Keine anderen Sitzungen',
+    logoutOthersTitle: 'Andere Geräte abmelden?',
+    logoutOthersDescription:
+      'Gemerkte Anmeldungen und noch gültige Sitzungen auf anderen Geräten werden beendet; dort ist eine erneute Anmeldung nötig.',
+    logoutOthersCancel: 'Abbrechen',
+    logoutOthersDone: 'Andere Geräte abgemeldet',
     decrease: 'Verringern',
     increase: 'Erhöhen',
     unsaved: 'Nicht gespeicherte Änderungen: {count}',
@@ -1210,6 +1230,7 @@ export const messages: Catalog = {
     errReserve: 'Geben Sie eine ganze Zahl von 0 bis 99 ein.',
     errAdminUser: 'Der Fernzugriff braucht einen Benutzernamen.',
     errAdminPassword: 'Der Fernzugriff braucht ein Passwort.',
+    errRememberTimeout: 'Geben Sie 0 oder eine Dauer von höchstens 2160h ein.',
     errMediaBase:
       'Geben Sie eine Adresse ein, die mit http:// oder https:// beginnt, oder lassen Sie das Feld leer.',
     errHedge: 'Geben Sie eine ganze Zahl an Sekunden ab 1 ein.',

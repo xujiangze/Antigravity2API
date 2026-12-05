@@ -116,10 +116,12 @@ func TestValidateRejects(t *testing.T) {
 		"超时为零":       func(c *Config) { c.RequestTimeout = 0 },
 		"未知日志格式":     func(c *Config) { c.LogFormat = "xml" },
 		"开启登录缺密码":    func(c *Config) { c.AdminAuthEnabled = true },
-		"相似度阈值非法":   func(c *Config) { c.InterceptSimilarity = 75 },
-		"违规上限为零":    func(c *Config) { c.InterceptStrikeLimit = 0 },
-		"违规窗口过短":    func(c *Config) { c.InterceptStrikeWindow = 30 * time.Second },
-		"硬规则正则无效":   func(c *Config) { c.InterceptHardRules = "/[invalid/" },
+		"记住登录时长为负":   func(c *Config) { c.AdminRememberTimeout = -time.Hour },
+		"记住登录时长超上限":  func(c *Config) { c.AdminRememberTimeout = MaxAdminRememberTimeout + time.Hour },
+		"相似度阈值非法":    func(c *Config) { c.InterceptSimilarity = 75 },
+		"违规上限为零":     func(c *Config) { c.InterceptStrikeLimit = 0 },
+		"违规窗口过短":     func(c *Config) { c.InterceptStrikeWindow = 30 * time.Second },
+		"硬规则正则无效":    func(c *Config) { c.InterceptHardRules = "/[invalid/" },
 	}
 	for name, mutate := range cases {
 		cfg := Default()
@@ -130,6 +132,57 @@ func TestValidateRejects(t *testing.T) {
 	}
 	if err := Default().Validate(); err != nil {
 		t.Fatalf("默认配置被拒绝: %v", err)
+	}
+	off := Default()
+	off.AdminRememberTimeout = 0
+	if err := off.Validate(); err != nil {
+		t.Fatalf("记住登录时长为 0 被拒绝: %v", err)
+	}
+}
+
+// TestAdminRememberTimeout 验证记住登录时长默认 30 天且不写入 .env，保存后以最短形式读回，0 表示关闭，取值无效时改用默认值并记入 Invalid
+func TestAdminRememberTimeout(t *testing.T) {
+	isolateEnv(t)
+	if Default().AdminRememberTimeout != 30*24*time.Hour {
+		t.Fatalf("默认记住登录时长 = %s", Default().AdminRememberTimeout)
+	}
+	path := filepath.Join(t.TempDir(), ".env")
+	cfg := Default()
+	if err := cfg.Save(path); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(path); err != nil || strings.Contains(string(data), "ADMIN_REMEMBER_TIMEOUT") {
+		t.Fatalf("默认值被写入 .env: %q, %v", data, err)
+	}
+	cfg.AdminRememberTimeout, cfg.AdminAuthEnabled, cfg.AdminPassword = 7*24*time.Hour, true, "pass"
+	if err := cfg.Save(path); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(path); err != nil || !strings.Contains(string(data), "\nADMIN_REMEMBER_TIMEOUT=168h\n") {
+		t.Fatalf(".env = %q, %v", data, err)
+	}
+	loaded, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if changed := cfg.Changed(loaded); len(changed) != 0 {
+		t.Fatalf("读回后不同的项: %v", changed)
+	}
+	if err := os.WriteFile(path, []byte("ADMIN_REMEMBER_TIMEOUT=0\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if loaded, err = Load(path); err != nil || loaded.AdminRememberTimeout != 0 || len(loaded.Invalid) != 0 {
+		t.Fatalf("关闭记住登录: cfg = %+v, %v", loaded, err)
+	}
+	// 零时长的文本值与其他时长配置项一样是 0s
+	if value := loaded.Values()["ADMIN_REMEMBER_TIMEOUT"]; value != "0s" {
+		t.Fatalf("关闭时的文本值 = %q", value)
+	}
+	if err := os.WriteFile(path, []byte("ADMIN_REMEMBER_TIMEOUT=9999h\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if loaded, err = Load(path); err != nil || loaded.AdminRememberTimeout != 30*24*time.Hour || len(loaded.Invalid) != 1 || loaded.Invalid[0].Key != "ADMIN_REMEMBER_TIMEOUT" {
+		t.Fatalf("超上限的记住登录时长: cfg = %+v, %v", loaded, err)
 	}
 }
 

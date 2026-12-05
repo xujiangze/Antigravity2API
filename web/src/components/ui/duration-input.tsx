@@ -4,10 +4,13 @@ import { Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
 
 // unitSeconds 是时长输入可选的单位与对应秒数
-const unitSeconds = { s: 1, m: 60, h: 3600 } as const
+const unitSeconds = { s: 1, m: 60, h: 3600, d: 86400 } as const
 
 // DurationUnit 是时长输入的单位
 type DurationUnit = keyof typeof unitSeconds
+
+// DurationUnits 是时长输入提供的单位与各自的名称，下拉框只列出给出的单位
+export type DurationUnits = Partial<Record<DurationUnit, string>>
 
 // goUnits 是 Go 时长各单位对应的秒数
 const goUnits: Record<string, number> = {
@@ -31,11 +34,16 @@ export function durationSeconds(value: string) {
   )
 }
 
-// initialUnit 是开始编辑时的单位：整小时用小时，整分钟用分钟，否则用秒
-function initialUnit(seconds: number): DurationUnit {
-  if (seconds > 0 && seconds % 3600 === 0) return 'h'
-  if (seconds > 0 && seconds % 60 === 0) return 'm'
-  return 's'
+// goText 把数值与单位写成 Go 时长文本；Go 时长没有天，天按 24 小时换成小时
+function goText(amount: number, unit: DurationUnit) {
+  return unit === 'd' ? String(Number((amount * 24).toPrecision(12))) + 'h' : String(amount) + unit
+}
+
+// initialUnit 是开始编辑时的单位：给出的单位中最长的能整除该时长的单位，都不能整除或时长为 0 时取最短的一个
+function initialUnit(seconds: number, units: DurationUnits): DurationUnit {
+  const offered = (Object.keys(unitSeconds) as DurationUnit[]).filter((unit) => unit in units)
+  const whole = offered.filter((unit) => seconds % unitSeconds[unit] === 0)
+  return (seconds > 0 ? whole[whole.length - 1] : undefined) ?? offered[0] ?? 's'
 }
 
 // amountText 是时长在单位下保留 6 位有效数字的数值文本，不是时长时为空
@@ -44,7 +52,7 @@ function amountText(value: string, unit: DurationUnit) {
   return Number.isNaN(seconds) ? '' : String(Number((seconds / unitSeconds[unit]).toPrecision(6)))
 }
 
-// DurationInput 是数值加单位的时长输入，读写 Go 时长文本，数值为 0 时写 0，切换单位只换算显示的数值；units 是秒、分钟、小时的名称，unitLabel 是单位下拉框的读屏名称
+// DurationInput 是数值加单位的时长输入，读写 Go 时长文本，数值为 0 时写 0，切换单位只换算显示的数值；units 是给出的单位（秒、分钟、小时、天）与名称，unitLabel 是单位下拉框的读屏名称
 export function DurationInput({
   value,
   onChange,
@@ -54,16 +62,16 @@ export function DurationInput({
 }: Omit<ComponentProps<'input'>, 'value' | 'onChange'> & {
   value: string
   onChange: (value: string) => void
-  units: Record<DurationUnit, string>
+  units: DurationUnits
   unitLabel: string
 }) {
-  const [unit, setUnit] = useState(() => initialUnit(durationSeconds(value)))
+  const [unit, setUnit] = useState(() => initialUnit(durationSeconds(value), units))
   const [state, setState] = useState({ value, draft: amountText(value, unit) })
   if (state.value !== value) setState({ value, draft: amountText(value, unit) })
   const write = (draft: string, next: DurationUnit) => {
     const amount = Number(draft)
     const written =
-      draft === '' || Number.isNaN(amount) ? draft : amount === 0 ? '0' : String(amount) + next
+      draft === '' || Number.isNaN(amount) ? draft : amount === 0 ? '0' : goText(amount, next)
     setState({ value: written, draft })
     onChange(written)
   }
@@ -85,9 +93,9 @@ export function DurationInput({
           setUnit(next)
           setState({ value: state.value, draft: amountText(state.value, next) })
         }}
-        options={(Object.keys(unitSeconds) as DurationUnit[]).map((item) => ({
+        options={(Object.keys(units) as DurationUnit[]).map((item) => ({
           value: item,
-          label: units[item],
+          label: units[item] ?? item,
         }))}
         className="w-[112px] shrink-0"
       />

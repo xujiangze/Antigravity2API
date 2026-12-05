@@ -250,6 +250,7 @@ GET    /ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateCon
 ### Admin UI and Service Status
 
 - **Access and sign-in**: open `http://127.0.0.1:8017/` for the admin UI (backed by `/api/*`); loopback access requires no sign-in, while setting `ADMIN_AUTH_ENABLED=true`, `ADMIN_USERNAME` and `ADMIN_PASSWORD` enables remote sign-in
+- **Stay signed in**: select "Stay signed in" when signing in remotely and the sign-in stays valid for `ADMIN_REMEMBER_TIMEOUT` (30 days by default, 90 days at most), counted from the sign-in and kept across service restarts; without it, sign in again after 12 hours or after a restart. Change the duration under Settings › Remote access (`0` turns it off), where other devices can also be signed out. Changing the user name, password or this duration signs every device out. Do not select it on shared devices
 - **Reverse proxy**: forward `Host` unchanged (`proxy_set_header Host $http_host;` in nginx) so the admin UI recognizes remote access by host and requires sign-in
 - **Settings activation**: settings saved in the UI write back to `.env`; `LISTEN`, `AUTH_DIR` and `RUNTIME_DIR` take effect after restart, all other settings on the next request
 - **Online update**: the About section of Settings displays the latest GitHub release; upon confirmation, the app downloads the platform package through `PROXY`, verifies SHA-256, replaces the binary and restarts (Docker deployments update via the image)
@@ -357,6 +358,7 @@ Google rejects requests whose system prompt contains certain client identity sen
 | `ADMIN_AUTH_ENABLED` | Sign-in for remote access to the admin UI | `false` |
 | `ADMIN_USERNAME` | Admin user name | `admin` |
 | `ADMIN_PASSWORD` | Admin password | empty |
+| `ADMIN_REMEMBER_TIMEOUT` | How long the sign-in stays valid when "Stay signed in" is selected; `0` turns it off | `720h` |
 
 - `LISTEN`: when Windows reserves the configured port, listens on the next available port and displays the actual address in the admin UI header
 - `API_KEY_ACCOUNTS`: a key with bound accounts uses only those accounts
