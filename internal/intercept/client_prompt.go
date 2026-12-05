@@ -216,17 +216,26 @@ func (e *Engine) evictPromptMissLocked() {
 	_, _ = e.db.Exec(`DELETE FROM prompt_misses WHERE fingerprint = ?`, oldestKey)
 }
 
-// recheckPromptMisses 在规则摘要与上次重算所用的一致时什么都不做，否则在后台按当前规则重算全部待审记录的识别结果
+// recheckPromptMisses 在规则摘要与上次重算所用的一致时什么都不做，否则在后台按 digest 重算全部待审记录的识别结果
 // 一份长系统提示的全量匹配要十几毫秒，放在请求路径或界面请求里同步算会拖慢两者；重算期间沿用旧结果
+// 后台重算进行期间规则又变了时不另起一次，只记下新的摘要，由运行中的重算在结束前按它再算一遍，这次变化不会被丢掉
 func (e *Engine) recheckPromptMisses(digest string) {
 	e.mu.Lock()
-	if e.missDigest == digest || e.missRefreshing {
-		e.mu.Unlock()
+	defer e.mu.Unlock()
+	if e.missDigest == digest {
+		return
+	}
+	if e.missRefreshing {
+		e.missQueued = digest
 		return
 	}
 	e.missRefreshing = true
-	e.mu.Unlock()
-	go func() {
+	go e.recheckPromptMissesLoop(digest)
+}
+
+// recheckPromptMissesLoop 按 digest 分批重算待审记录的识别结果；结束时重算期间又来过新的规则摘要，就换成它再算一遍
+func (e *Engine) recheckPromptMissesLoop(digest string) {
+	for {
 		for {
 			e.mu.RLock()
 			var stale []*PromptMiss
@@ -251,9 +260,15 @@ func (e *Engine) recheckPromptMisses(digest string) {
 			}
 		}
 		e.mu.Lock()
-		e.missDigest, e.missRefreshing = digest, false
+		e.missDigest = digest
+		if e.missQueued == "" {
+			e.missRefreshing = false
+			e.mu.Unlock()
+			return
+		}
+		digest, e.missQueued = e.missQueued, ""
 		e.mu.Unlock()
-	}()
+	}
 }
 
 // PromptMissesRefreshing 表示待审清单的识别结果正在按新规则后台重算，期间列表里的已能识别标记是旧规则的结论

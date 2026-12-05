@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -321,6 +322,28 @@ func TestPromptMissesListRecheckAndCleanup(t *testing.T) {
 	}
 	if _, total := engine.ListPromptMisses("", "", 50, 0); total != 0 {
 		t.Fatalf("清空后不应有记录: %d", total)
+	}
+}
+
+// TestPromptMissesRecheckKeepsRuleChangeDuringRun 验证后台重算进行期间规则又变了：这次变化不会被丢掉，重算结束后识别结果按最后的规则
+// 把 GOMAXPROCS 固定为 1：测试协程让出之前后台重算跑不起来，规则变化一定落在重算进行期间
+func TestPromptMissesRecheckKeepsRuleChangeDuringRun(t *testing.T) {
+	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(1))
+	usePromptRules(t)
+	engine := openClientPromptEngine(t, clientPromptPolicy(ClientPromptEnforce))
+	if _, err := engine.Check(clientPromptInput(unknownKilo, false)); err == nil {
+		t.Fatal("未被识别的系统提示应被拦截")
+	}
+	engine.ListPromptMisses("", "", 50, 0)
+	if !engine.PromptMissesRefreshing() {
+		t.Fatal("读取清单后应在后台重算")
+	}
+	// 第一次重算还没跑，规则变了：Kilo 已能识别
+	usePromptRules(t, "[system]\nYou are Kilo, a skilled engineer")
+	engine.ListPromptMisses("", "", 50, 0)
+	waitPromptMisses(t, engine)
+	if _, total := engine.ListPromptMisses("", "recognized", 50, 0); total != 1 {
+		t.Fatalf("重算期间到达的规则变化不应丢失，重算结束后 Kilo 应已能识别: %d", total)
 	}
 }
 

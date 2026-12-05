@@ -383,8 +383,10 @@ type Engine struct {
 	strikes       map[string][]strikeRecord
 	misses        map[string]*PromptMiss
 	// missDigest 是待审清单的识别结果上次重算所依据的规则摘要，missRefreshing 表示后台正在重算
+	// missQueued 是后台重算进行期间到达的新规则摘要，由这次重算在结束前再按它算一遍
 	missDigest     string
 	missRefreshing bool
+	missQueued     string
 	dedup          map[string]time.Time
 	now            func() time.Time
 }
