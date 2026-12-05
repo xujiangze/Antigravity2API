@@ -29,7 +29,8 @@ Turns the Agent models of Google Antigravity into OpenAI, Claude and Gemini comp
   - The catalog image generation model generates and edits images across the four protocols and OpenAI Images endpoints
   - The catalog speech transcription model transcribes audio over the official voice input channel; OpenAI transcription and translation endpoints use it when `model` is omitted, while Chat `input_audio` and Gemini audio input are transcribed when it is selected or passed directly to any other selected model
 - **Files**: OpenAI, Claude and Gemini Files APIs store files in `RUNTIME_DIR/files/` and inline file references before sending
-- **System prompt tiers**: full, medium, aggressive and custom tiers control how much of the official system prompt and user message wrapping is kept
+- **System prompt tiers**: full, medium, aggressive and custom tiers control how much of the official system prompt and user message wrapping is kept; the client's own system prompt can be moved into the first user message so the system instruction matches the official client
+- **Client recognition**: a request with a system prompt is sent upstream only if the prompt matches the upstream rejected list or the custom rules; unknown clients are blocked locally and listed for review, then allowed with one click
 - **Multi-account scheduling**:
   - Schedules by account priority and the Gemini, Gemini Argon (when the account has a dedicated Argon weekly bucket) and third-party quota groups, rotating within the same priority, keeping a conversation on one account, and letting selected models prefer lower-plan accounts
   - Exhausted quota cools down until reset, while rate limits, capacity errors and server errors cool down or switch accounts by reason; quota refreshes on a schedule and on demand for all accounts or a single account
@@ -305,7 +306,7 @@ The system instruction of every generation request combines the system prompt of
 
 | System prompt tier | Official system prompt | User messages |
 | --- | --- | --- |
-| `full` | All sections, client system prompt appended | Wrapped in the official format with local time and model selection |
+| `full` | All sections | Wrapped in the official format with local time and model selection |
 | `medium` | identity, guidelines, communication_style | Wrapped in the official format with local time |
 | `aggressive` | identity only | Sent as is |
 | `custom` | The template in `SYSTEM_PROMPT_TEMPLATE` | The template in `SYSTEM_PROMPT_USER_TEMPLATE` |
@@ -315,7 +316,11 @@ The system instruction of every generation request combines the system prompt of
 - **System instruction**: lists every official section plus the client system prompt in official order; each section can be toggled on or off, expanded to inspect or edit its body, restored with "Restore official text", and edited with variable "Insert" (`{{.Client}}` represents the client's own system prompt); "Load preset" fills the full template of a built-in tier
 - **User turn wrapper**: edits the message wrapper template directly (`{{.Text}}` represents the original user message), also with "Load preset" and variable "Insert"
 
+Where the client's own system prompt goes is decided by `CLIENT_SYSTEM_PROMPT`: `user` (default) moves it, after rejected sentences are stripped, to the front of the first user message's text, so the system instruction contains only the official sections and is byte-identical to the official client's; `system` appends it after the official sections. In both placements it is stripped by both the `[system]` and `[user]` rules.
+
 Google rejects requests whose system prompt contains certain client identity sentences and instructions (HTTP 429). The service strips matching sentences before sending using [`rules/rejected.txt`](rules/rejected.txt), updated automatically at startup and every hour; Settings shows the rule list version and last check result, offers "Update now", and accepts custom rules (`REJECTED_RULES`, active on the next request after saving). Custom rules come with 5 built-in common client identity sentences by default (`You are a helpful assistant`, Codex desktop, ZCode, Cline, and sentences containing `as an AI assistant`); after upgrading, deployments without `REJECTED_RULES` in `.env` pick them up as well, and clearing the field turns them off.
+
+**Client recognition** (`INTERCEPT_CLIENT_PROMPT`, default `enforce`): a request that carries a system prompt is sent upstream only if the prompt matches at least one rule in the upstream rejected list or the custom rules, with matched text longer than 10 characters. An unrecognized prompt is blocked locally (HTTP 400, never dispatched, no device strike) and its full text is listed for review under gate 6 of the Risk Control page, where one of its sentences can be added to the custom rules to allow it. `observe` only records and lets requests through, `off` disables the gate; the gate ignores the global interception switch.
 
 ## Environment Variables
 
@@ -331,7 +336,9 @@ Google rejects requests whose system prompt contains certain client identity sen
 | `SYSTEM_PROMPT` | System prompt tier: `full`, `medium`, `aggressive`, `custom` | `full` |
 | `SYSTEM_PROMPT_TEMPLATE` | `custom` system instruction template (use double quotes with `\n` for multi-line) | `medium` tier system instruction |
 | `SYSTEM_PROMPT_USER_TEMPLATE` | `custom` user message template; empty sends messages as is | `medium` tier user wrapper |
+| `CLIENT_SYSTEM_PROMPT` | Where the client system prompt goes: `user` moves it into the first user message, `system` appends it after the official sections | `user` |
 | `REJECTED_RULES` | Custom rejected-sentence rules merged with the auto-updated list (syntax in `rules/rejected.txt`) | 5 built-in common client identity sentences |
+| `INTERCEPT_CLIENT_PROMPT` | Client recognition: `enforce` blocks unrecognized system prompts, `observe` only records, `off` disables | `enforce` |
 | `MODEL_MAPPING` | Client model aliases (`alias:model ID`, comma separated) | empty |
 | `MEDIA_OUTPUT` | Generated media output mode: `inline` or `url` | `inline` |
 | `MEDIA_BASE_URL` | Service address used in media links, e.g. `https://ai.example.com` | empty |

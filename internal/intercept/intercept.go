@@ -26,12 +26,13 @@ const (
 	// RetryDedupWindow 是同一设备对完全相同提示词自动重试时不重复累加违规记次的去重窗口
 	RetryDedupWindow = time.Minute
 
-	// 五道风控关卡标识（严格按执行顺序）
-	GateDevice    = "device"
-	GateDistill   = "distill"
-	GateNSFW      = "nsfw"
-	GateHardRegex = "hard-regex"
-	GateRefusal   = "refusal"
+	// 六道风控关卡标识（严格按执行顺序）
+	GateDevice       = "device"
+	GateDistill      = "distill"
+	GateNSFW         = "nsfw"
+	GateHardRegex    = "hard-regex"
+	GateRefusal      = "refusal"
+	GateClientPrompt = "client-prompt"
 
 	// KindDeviceBanned 表示客户端设备处于封禁状态
 	KindDeviceBanned = "device_banned"
@@ -69,6 +70,8 @@ type Policy struct {
 	ExemptLoopback    bool
 	HardRulesEnabled  bool
 	HardRules         string
+	// ClientPrompt 是第 6 关客户端识别的模式，见 ClientPromptOff；本关不受 Enabled 影响，空值同关闭
+	ClientPrompt string
 }
 
 // DefaultPolicy 返回默认开启的前置风控策略
@@ -88,8 +91,10 @@ func DefaultPolicy() Policy {
 
 // CheckInput 是一次前置风控检查所需的完整请求特征
 type CheckInput struct {
-	Device            ClientDevice
-	Model             string
+	Device ClientDevice
+	Model  string
+	// ClientPrompt 是第 6 关客户端识别的输入，见 ClientPrompt；为 nil 时视为请求没有系统提示
+	ClientPrompt      *ClientPrompt
 	SanitizedSystem   string
 	SanitizedContents []antigravity.Content
 	Suffix            string
@@ -170,6 +175,8 @@ func (e *BlockedError) Error() string {
 		return cmp.Or(strings.TrimSpace(e.CustomMsg), DefaultDistillMessage)
 	case KindNSFW:
 		return DefaultNSFWMessage
+	case KindClientPrompt:
+		return DefaultClientPromptMessage
 	case KindHardRegex:
 		if e.Reason != "" {
 			return fmt.Sprintf("请求命中硬正则拦截: %s", e.Reason)
@@ -253,13 +260,17 @@ type DeviceActivity struct {
 
 // Overview 是管理端风控页的汇总状态与各关卡开关
 type Overview struct {
-	Enabled               bool  `json:"enabled"`
-	DeviceBanEnabled      bool  `json:"device_ban_enabled"`
-	DistillEnabled        bool  `json:"distill_enabled"`
-	NSFWEnabled           bool  `json:"nsfw_enabled"`
-	NSFWShadow            bool  `json:"nsfw_shadow"`
-	HardRegexEnabled      bool  `json:"hard_regex_enabled"`
-	RefusalEnabled        bool  `json:"refusal_enabled"`
+	Enabled          bool `json:"enabled"`
+	DeviceBanEnabled bool `json:"device_ban_enabled"`
+	DistillEnabled   bool `json:"distill_enabled"`
+	NSFWEnabled      bool `json:"nsfw_enabled"`
+	NSFWShadow       bool `json:"nsfw_shadow"`
+	HardRegexEnabled bool `json:"hard_regex_enabled"`
+	RefusalEnabled   bool `json:"refusal_enabled"`
+	// ClientPromptMode 是第 6 关客户端识别的模式：off、observe 或 enforce
+	ClientPromptMode string `json:"client_prompt_mode"`
+	// PromptMissCount 是待审清单中未被识别的客户端系统提示条数
+	PromptMissCount       int   `json:"prompt_miss_count"`
 	DistillRulesTotal     int   `json:"distill_rules_total"`
 	DistillRulesEnabled   int   `json:"distill_rules_enabled"`
 	DistillHardNeedles    int   `json:"distill_hard_needles"`
@@ -354,7 +365,7 @@ CREATE TABLE IF NOT EXISTS device_bans (
 CREATE INDEX IF NOT EXISTS idx_device_bans_last_seen ON device_bans(last_seen_at DESC);
 `
 
-// Engine 维护五道前置风控关卡、结构化 JSON 规则集、双轨拒答缓存与客户端设备封禁表
+// Engine 维护六道前置风控关卡、结构化 JSON 规则集、双轨拒答缓存、客户端设备封禁表与客户端识别的待审清单
 type Engine struct {
 	db            *sql.DB
 	distillPath   string
@@ -370,8 +381,12 @@ type Engine struct {
 	candidates    map[string]*systemCandidate
 	bans          map[string]*DeviceBan
 	strikes       map[string][]strikeRecord
-	dedup         map[string]time.Time
-	now           func() time.Time
+	misses        map[string]*PromptMiss
+	// missDigest 是待审清单的识别结果上次重算所依据的规则摘要，missRefreshing 表示后台正在重算
+	missDigest     string
+	missRefreshing bool
+	dedup          map[string]time.Time
+	now            func() time.Time
 }
 
 // Open 打开或创建 SQLite 风控库，并加载同目录下的 distill-rules.json、nsfw-rules.json 与 hard-regex-rules.json
@@ -386,7 +401,7 @@ func Open(path string, initial Policy) (*Engine, error) {
 		nsfwPath = filepath.Join(dir, NSFWRulesFile)
 		hardRegexPath = filepath.Join(dir, HardRegexRulesFile)
 	}
-	db, err := sqlitedb.Open(path, schema)
+	db, err := sqlitedb.Open(path, schema+clientPromptSchema)
 	if err != nil {
 		return nil, fmt.Errorf("初始化风控库: %w", err)
 	}
@@ -419,6 +434,7 @@ func Open(path string, initial Policy) (*Engine, error) {
 		candidates:    make(map[string]*systemCandidate),
 		bans:          make(map[string]*DeviceBan),
 		strikes:       make(map[string][]strikeRecord),
+		misses:        make(map[string]*PromptMiss),
 		dedup:         make(map[string]time.Time),
 		now:           time.Now,
 	}
@@ -427,6 +443,10 @@ func Open(path string, initial Policy) (*Engine, error) {
 		return nil, err
 	}
 	if err := engine.load(); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	if err := engine.loadPromptMisses(); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
@@ -610,7 +630,8 @@ func (e *Engine) CheckDevice(device ClientDevice) error {
 	}
 }
 
-// Check 按固定顺序执行五道风控关卡：1 设备封禁 → 2 蒸馏检测 → 3 成人内容检测 → 4 硬正则 → 5 双轨拒答缓存
+// Check 按固定顺序执行六道风控关卡：1 设备封禁 → 2 蒸馏检测 → 3 成人内容检测 → 4 硬正则 → 5 双轨拒答缓存 → 6 客户端识别
+// 第 6 关不受风控总开关影响：总开关关闭时只执行客户端识别
 // 返回提取好的 PreparedPrompt 以便在放行出站后若遭遇上游拒答时直接复用
 func (e *Engine) Check(input CheckInput) (PreparedPrompt, error) {
 	if e == nil {
@@ -624,13 +645,15 @@ func (e *Engine) Check(input CheckInput) (PreparedPrompt, error) {
 
 	prepared := PreparePromptWithOptions(input.SanitizedSystem, input.SanitizedContents, input.Suffix, prepOpts)
 	if !enabled {
-		return prepared, nil
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		return e.settleClientPromptLocked(e.now().UTC(), e.judgeClientPromptLocked(input), prepared, input)
 	}
 
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if !e.policy.Enabled {
-		return prepared, nil
+		return e.settleClientPromptLocked(e.now().UTC(), e.judgeClientPromptLocked(input), prepared, input)
 	}
 
 	now := e.now().UTC()
@@ -762,10 +785,11 @@ func (e *Engine) Check(input CheckInput) (PreparedPrompt, error) {
 		}
 	}
 
-	return prepared, nil
+	// 第 6 关：客户端识别（白名单；未识别时记入待审清单，不计设备违规，不写入拒答缓存）
+	return e.settleClientPromptLocked(now, e.judgeClientPromptLocked(input), prepared, input)
 }
 
-// Test 只读模拟执行五道风控关卡，用于管理端「试跑检测」，不落库、不记次也不封禁设备
+// Test 只读模拟执行六道风控关卡，用于管理端「试跑检测」，不落库、不记次也不封禁设备
 func (e *Engine) Test(req TestInput) TestResult {
 	var contents []antigravity.Content
 	for _, past := range req.HistoryUsers {
@@ -799,6 +823,7 @@ func (e *Engine) Test(req TestInput) TestResult {
 	prepared := PreparePromptWithOptions(req.System, contents, "", e.hardRegex.prepareOptions())
 	checkIn := CheckInput{
 		Model:             req.Model,
+		ClientPrompt:      &ClientPrompt{System: req.System},
 		SanitizedSystem:   req.System,
 		SanitizedContents: contents,
 		MaxOutputTokens:   req.MaxOutputTokens,
@@ -808,12 +833,12 @@ func (e *Engine) Test(req TestInput) TestResult {
 		UserTurnCount:     prepared.UserTurnCount,
 	}
 
-	steps := make([]TestGateStep, 0, 5)
+	steps := make([]TestGateStep, 0, 6)
 	if !e.policy.Enabled {
 		for _, gate := range []string{GateDevice, GateDistill, GateNSFW, GateHardRegex, GateRefusal} {
 			steps = append(steps, TestGateStep{Gate: gate, Status: "skipped", Detail: "全局风控开关已关闭"})
 		}
-		return TestResult{Blocked: false, Action: "none", Steps: steps}
+		return e.finishClientPromptTestLocked(steps, req.System)
 	}
 
 	// 第 1 关：设备封禁
@@ -839,6 +864,7 @@ func (e *Engine) Test(req TestInput) TestResult {
 				TestGateStep{Gate: GateNSFW, Status: "skipped"},
 				TestGateStep{Gate: GateHardRegex, Status: "skipped"},
 				TestGateStep{Gate: GateRefusal, Status: "skipped"},
+				TestGateStep{Gate: GateClientPrompt, Status: "skipped"},
 			)
 			errObj := &BlockedError{Kind: KindDeviceBanned, Gate: GateDevice, Reason: ban.Reason}
 			return TestResult{
@@ -874,6 +900,7 @@ func (e *Engine) Test(req TestInput) TestResult {
 			TestGateStep{Gate: GateNSFW, Status: "skipped"},
 			TestGateStep{Gate: GateHardRegex, Status: "skipped"},
 			TestGateStep{Gate: GateRefusal, Status: "skipped"},
+			TestGateStep{Gate: GateClientPrompt, Status: "skipped"},
 		)
 		errObj := &BlockedError{
 			Kind:      KindDistill,
@@ -938,6 +965,7 @@ func (e *Engine) Test(req TestInput) TestResult {
 				steps = append(steps,
 					TestGateStep{Gate: GateHardRegex, Status: "skipped"},
 					TestGateStep{Gate: GateRefusal, Status: "skipped"},
+					TestGateStep{Gate: GateClientPrompt, Status: "skipped"},
 				)
 				errObj := &BlockedError{Kind: KindNSFW, Gate: GateNSFW, Keyword: hit.Keyword, Rule: hit.Rule}
 				return TestResult{
@@ -987,7 +1015,10 @@ func (e *Engine) Test(req TestInput) TestResult {
 			Rule:     hit.Rule,
 			Action:   hit.Action,
 		})
-		steps = append(steps, TestGateStep{Gate: GateRefusal, Status: "skipped"})
+		steps = append(steps,
+			TestGateStep{Gate: GateRefusal, Status: "skipped"},
+			TestGateStep{Gate: GateClientPrompt, Status: "skipped"},
+		)
 		errObj := &BlockedError{Kind: KindHardRegex, Gate: GateHardRegex, Reason: label}
 		return TestResult{
 			Blocked:    true,
@@ -1015,6 +1046,9 @@ func (e *Engine) Test(req TestInput) TestResult {
 			Rule:    exact.Track,
 			Action:  ActionStrike,
 		})
+		steps = append(steps,
+			TestGateStep{Gate: GateClientPrompt, Status: "skipped"},
+		)
 		errObj := &BlockedError{Kind: KindRefusalExact, Gate: GateRefusal, Track: exact.Track}
 		return TestResult{
 			Blocked:    true,
@@ -1038,6 +1072,9 @@ func (e *Engine) Test(req TestInput) TestResult {
 				Rule:    near.Track,
 				Action:  ActionStrike,
 			})
+			steps = append(steps,
+				TestGateStep{Gate: GateClientPrompt, Status: "skipped"},
+			)
 			errObj := &BlockedError{Kind: KindRefusalSimilar, Gate: GateRefusal, Track: near.Track, Similarity: pct}
 			return TestResult{
 				Blocked:    true,
@@ -1055,15 +1092,53 @@ func (e *Engine) Test(req TestInput) TestResult {
 		steps = append(steps, TestGateStep{Gate: GateRefusal, Status: "passed"})
 	}
 
+	// 第 6 关：客户端识别
 	if shadowHit != nil {
+		step, errObj := e.clientPromptTestLocked(checkIn)
+		steps = append(steps, step)
+		if errObj != nil {
+			return TestResult{
+				Blocked:    true,
+				Gate:       GateClientPrompt,
+				HTTPStatus: errObj.HTTPStatus(),
+				Message:    errObj.Error(),
+				Keyword:    clientPromptKeyword,
+				Steps:      steps,
+			}
+		}
 		return TestResult{
-			Blocked: false,
 			Shadow:  true,
 			Gate:    GateNSFW,
 			Message: DefaultNSFWMessage,
 			Action:  shadowHit.Action,
 			Keyword: shadowHit.Keyword,
 			Rule:    shadowHit.Rule,
+			Steps:   steps,
+		}
+	}
+	return e.finishClientPromptTestLocked(steps, req.System)
+}
+
+// finishClientPromptTestLocked 在试跑步骤末尾补上第 6 关客户端识别的结果，调用方持有 mu；前五关都没有拦截时它决定试跑的结论
+func (e *Engine) finishClientPromptTestLocked(steps []TestGateStep, system string) TestResult {
+	step, errObj := e.clientPromptTestLocked(CheckInput{ClientPrompt: &ClientPrompt{System: system}})
+	steps = append(steps, step)
+	switch {
+	case errObj != nil:
+		return TestResult{
+			Blocked:    true,
+			Gate:       GateClientPrompt,
+			HTTPStatus: errObj.HTTPStatus(),
+			Message:    errObj.Error(),
+			Keyword:    clientPromptKeyword,
+			Steps:      steps,
+		}
+	case step.Status == "shadow":
+		return TestResult{
+			Shadow:  true,
+			Gate:    GateClientPrompt,
+			Message: DefaultClientPromptMessage,
+			Keyword: clientPromptKeyword,
 			Steps:   steps,
 		}
 	}
@@ -1139,6 +1214,11 @@ func (e *Engine) Overview() Overview {
 	out.Enabled = e.policy.Enabled
 	out.DeviceBanEnabled = e.policy.DeviceBanEnabled
 	out.RefusalEnabled = e.policy.RefusalEnabled
+	out.ClientPromptMode = e.policy.ClientPrompt
+	if out.ClientPromptMode != ClientPromptObserve && out.ClientPromptMode != ClientPromptEnforce {
+		out.ClientPromptMode = ClientPromptOff
+	}
+	out.PromptMissCount = len(e.misses)
 	if e.distill != nil {
 		out.DistillEnabled = e.distill.cfg.Enabled
 		out.DistillRulesTotal = len(e.distill.effective)

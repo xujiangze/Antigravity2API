@@ -264,6 +264,7 @@
   "客户端断开连接": "Déconnexion du client",
   "客户端系统提示与历史拒答内容一致": "L'invite système du client correspond à une invite déjà refusée",
   "客户端系统提示与历史拒答内容相似（%d%%）": "L'invite système du client est similaire à une invite déjà refusée ({0}%)",
+  "客户端系统提示未被识别，已拦截，未发往上游": "L'invite système du client n'est pas reconnue ; requête bloquée avant l'envoi",
   "客户端设备已被封禁": "L'appareil client est banni",
   "客户端设备标识不能为空": "L'identifiant de l'appareil client ne peut pas être vide",
   "客户端设备触发即时封禁 | 设备=%s | 原因=%s": "Appareil client banni immédiatement | appareil={0} | motif={1}",

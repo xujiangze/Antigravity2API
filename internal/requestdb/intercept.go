@@ -193,7 +193,7 @@ func (store *Store) InterceptStats(ctx context.Context, since time.Time) (Interc
 }
 
 // InterceptFeed 按时间倒序返回自 since 起的拦截流水、观察模式命中或上游拒答漏拦请求记录
-// gate 取值：all（全部五关实际拦截）、device、distill、nsfw（含观察模式命中）、hard-regex、refusal 或 upstream（上游拒答漏拦）
+// gate 取值：all（全部六关实际拦截）、device、distill、nsfw（含观察模式命中）、hard-regex、refusal、client-prompt 或 upstream（上游拒答漏拦）
 func (store *Store) InterceptFeed(ctx context.Context, since time.Time, gate string, limit int) ([]Row, bool, error) {
 	if store == nil {
 		return []Row{}, false, nil
@@ -283,6 +283,8 @@ func resolveVerdict(errorPhase, errorCode, errText, rawVerdict string) Intercept
 			return InterceptVerdict{Kind: "block", By: "refusal", Keyword: "exact"}
 		case "refusal_similar":
 			return InterceptVerdict{Kind: "block", By: "refusal", Keyword: "similar"}
+		case "client_prompt_unrecognized":
+			return InterceptVerdict{Kind: "block", By: "client-prompt", Keyword: "unrecognized"}
 		default:
 			return InterceptVerdict{Kind: "block", By: "hard-regex", Keyword: cmp.Or(extractReasonTail(errText), errorCode)}
 		}

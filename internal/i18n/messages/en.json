@@ -264,6 +264,7 @@
   "客户端断开连接": "Client disconnected",
   "客户端系统提示与历史拒答内容一致": "Client system prompt matches a previously refused prompt",
   "客户端系统提示与历史拒答内容相似（%d%%）": "Client system prompt is similar to a previously refused prompt ({0}%)",
+  "客户端系统提示未被识别，已拦截，未发往上游": "Client system prompt not recognized; request blocked before dispatch",
   "客户端设备已被封禁": "Client device is banned",
   "客户端设备标识不能为空": "Client device ID cannot be empty",
   "客户端设备触发即时封禁 | 设备=%s | 原因=%s": "Client device immediately banned | device={0} | reason={1}",

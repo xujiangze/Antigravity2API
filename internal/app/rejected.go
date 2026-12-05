@@ -92,6 +92,14 @@ func (f *rejectedFeed) applyLocked() {
 	prompt.SetRejected(merged)
 }
 
+// parseWith 返回当前列表、自定义规则与候选规则 extra 合并后的解析结果，供管理端试算候选规则；extra 的语法同规则列表
+func (f *rejectedFeed) parseWith(extra string) (*prompt.Rejected, error) {
+	f.mu.Lock()
+	list := f.list
+	f.mu.Unlock()
+	return prompt.ParseRejected(list, f.server.live.Load().RejectedRules, extra)
+}
+
 // watch 启动时检查一次上游拒绝句列表，此后每小时检查一次
 func (f *rejectedFeed) watch() {
 	ticker := time.NewTicker(rejectedInterval)

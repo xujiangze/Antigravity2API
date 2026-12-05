@@ -12,9 +12,11 @@ type promptTemplates struct {
 	Sections []prompt.Section              `json:"sections"`
 }
 
-// promptPreviewRequest 为预览请求：档位，自定义档另带 system 模板与 user 模板
+// promptPreviewRequest 为预览请求：档位与客户端系统提示的位置，自定义档另带 system 模板与 user 模板
 type promptPreviewRequest struct {
 	Tier prompt.Tier `json:"tier"`
+	// Placement 为空时取已保存的客户端系统提示位置
+	Placement prompt.Placement `json:"placement"`
 	prompt.Custom
 }
 
@@ -23,14 +25,18 @@ func (s *server) getPromptTemplates(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, promptTemplates{Tiers: prompt.Builtins, Sections: prompt.Sections})
 }
 
-// previewPrompt 以预览数据渲染档位的系统指令与首轮 user 消息，自定义档用请求中的模板
+// previewPrompt 以预览数据渲染档位的系统指令与首轮 user 消息，自定义档用请求中的模板，客户端系统提示按请求的位置摆放
 func (s *server) previewPrompt(w http.ResponseWriter, r *http.Request) {
 	var request promptPreviewRequest
 	if err := decodeJSON(r, &request); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
 		return
 	}
-	preview, err := prompt.Render(request.Tier, request.Custom)
+	placement := request.Placement
+	if placement == "" {
+		placement = prompt.Placement(s.live.Load().ClientSystemPrompt)
+	}
+	preview, err := prompt.Render(request.Tier, request.Custom, placement)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_prompt", err.Error())
 		return

@@ -1059,8 +1059,13 @@ export const messages: Catalog = {
     blockOpen: 'Bearbeiten',
     blockText: 'Text',
     blockView: 'Text von {name} anzeigen',
+    clientPlacementUser: 'Erster User-Turn',
+    clientPlacementSystem: 'Nach offiziellen Abschnitten',
+    clientPlacementHint:
+      'Wo der mit der Anfrage des Clients mitgelieferte System-Prompt steht. Nach den offiziellen Abschnitten bleibt er in der Systemanweisung, die upstream auf abgelehnte Sätze prüft. Im ersten User-Turn enthält die Systemanweisung nur die offiziellen Abschnitte, identisch mit dem offiziellen Client. In beiden Positionen wird er von den [system]- und [user]-Regeln bereinigt.',
+    clientPlacement: 'Position des Client-Systemprompts',
     blockClientHint:
-      'Der System-Prompt aus der Anfrage des Clients, nach den offiziellen Abschnitten; wird nicht gesendet, wenn die Anfrage keinen enthält.',
+      'Der System-Prompt aus der Anfrage des Clients; sein Platz wird über die Position des Client-Systemprompts festgelegt, bei user wird hier nichts ausgegeben.',
     blockOtherHint: 'Text außerhalb der offiziellen Abschnitte, wird an seiner Stelle gesendet.',
     secIdentityHint:
       'Stellt sich als Antigravity vor, ein Coding-Assistent, der mit dem Nutzer im Pair Programming arbeitet.',
@@ -1463,9 +1468,74 @@ export const messages: Catalog = {
     apply: 'Anwenden',
   },
   intercept: {
+    gateClientPrompt: 'Client-Erkennung',
+    gateClientPromptDesc:
+      'Stufe 6: Eine Anfrage mit System-Prompt wird nur versendet, wenn der Prompt auf eine Regel der Upstream-Ablehnungsliste oder der benutzerdefinierten Regeln passt (übereinstimmender Text länger als 10 Zeichen). Unbekannte Prompts werden lokal blockiert, nie versendet, zählen nicht als Geräteverstoß und landen zur Prüfung in der Liste. Diese Stufe ignoriert den Gesamtschalter.',
+    matchUnrecognized: 'nicht erkannt',
+    clientPromptTitle: 'Client-Erkennung (Whitelist)',
+    clientPromptDescription:
+      'Nur erkannte Clients kommen durch. Jeder neue Satz auf der Upstream-Liste kostet ein Konto, um ihn zu entdecken; hier ist es umgekehrt: Ein nie gesehener System-Prompt wird so lange nicht versendet, bis eine Regel ihn abdeckt.',
+    clientPromptModeLabel: 'Modus',
+    clientPromptModeHint:
+      'Blockieren hält nicht erkannte Anfragen vor dem Versand auf. Nur beobachten lässt sie durch, listet sie aber, damit vor dem Aktivieren klar ist, was blockiert würde. Aus schaltet die Prüfung ab.',
+    clientPromptModeOff: 'Aus',
+    clientPromptModeObserve: 'Beobachten',
+    clientPromptModeEnforce: 'Blockieren',
+    clientPromptRulesHint: 'Zur Erkennung dienen die',
+    clientPromptRulesLink: 'benutzerdefinierten Regeln',
+    searchPromptMisses: 'Prompt, Modell oder Herkunft suchen',
+    missStatusFilter: 'Nach Status filtern',
+    missStatusAll: 'Alle',
+    missStatusPending: 'Noch nicht erkannt',
+    missStatusRecognized: 'Erkannt',
+    clearPromptMisses: 'Liste leeren',
+    missRefreshing:
+      'Die Regeln wurden gerade geändert. Ob jeder Eintrag erkannt wird, wird im Hintergrund neu berechnet; kurz danach aktualisieren.',
+    emptyPromptMissesTitle: 'Keine blockierten Client-Systemprompts',
+    emptyPromptMissesDescription:
+      'System-Prompts, die auf keine Regel passen, erscheinen hier. Prüfen und erlauben Sie die, denen Sie trauen.',
+    tabPromptMisses: 'Prüfliste',
+    colPrompt: 'System-Prompt',
+    colStatus: 'Status',
+    colCaller: 'Herkunft',
+    promptChars: '{count} Zeichen',
+    missRecognized: 'Erkannt',
+    missObserved: 'Beobachtet',
+    missBlocked: 'Blockiert',
+    allowPrompt: 'Erlauben',
+    deletePromptMiss: 'Löschen',
+    deletedPromptMiss: 'Eintrag gelöscht',
+    clearPromptMissesTitle: 'Prüfliste leeren',
+    clearPromptMissesDescription:
+      '{count} Einträge werden gelöscht. Die blockierten Clients bleiben blockiert.',
+    allowTitle: 'Client erlauben',
+    allowDescription:
+      'Fügt einen Satz dieses System-Prompts zu den benutzerdefinierten Regeln hinzu. Anfragen mit diesem Satz werden ab dann erkannt; der Satz wird vor dem Versand entfernt, der Rest geht unverändert raus.',
+    allowFullPrompt: 'Vollständiger System-Prompt',
+    allowCopy: 'Text kopieren',
+    allowCopied: 'Kopiert',
+    allowAlreadyRecognized:
+      'Die aktuellen Regeln erkennen diesen System-Prompt bereits. Nichts zu erlauben.',
+    allowRulesLocked:
+      '{key} wird durch die Prozess-Umgebung gesetzt. Trage die Regel dort von Hand ein.',
+    allowPick: 'Satz für die benutzerdefinierten Regeln wählen',
+    allowNoCandidate: 'Am Anfang gibt es keinen lang genug Satz. Unten selbst schreiben.',
+    allowCustom: 'Selbst schreiben',
+    allowCustomPlaceholder: 'z. B. You are Kilo, a skilled engineer.',
+    allowLabel: 'Client-Name (optional, als Kommentar in der Regel)',
+    allowLabelPlaceholder: 'z. B. Kilo',
+    allowTest: 'Testen',
+    allowTestRecognized: 'Nach dem Hinzufügen erkannt',
+    allowTestUnrecognized:
+      'Auch nach dem Hinzufügen nicht erkannt: Der übereinstimmende Text muss länger als 10 Zeichen sein',
+    allowWillDrop: 'Wird vor dem Versand entfernt:',
+    allowDone: 'Zu den benutzerdefinierten Regeln hinzugefügt',
+    allowDoneRecognized:
+      'Zu den benutzerdefinierten Regeln hinzugefügt; diese Anfragen werden jetzt erkannt',
+    allowConfirm: 'Regel hinzufügen und erlauben',
     title: 'Risikokontrolle',
     description:
-      'Blockiert riskante Prompts sowie wiederholte oder ähnliche Upstream-Ablehnungen vor dem Routing und sperrt wiederholt auffällige Client-Geräte dauerhaft',
+      'Blockiert riskante Prompts, wiederholte oder ähnliche Upstream-Ablehnungen und nicht erkannte Client-Systemprompts vor dem Routing und sperrt wiederholt auffällige Client-Geräte dauerhaft',
     refresh: 'Aktualisieren',
     loadFailed: 'Risikostatus konnte nicht geladen werden',
     statStatus: 'Schutz-Engine',
@@ -1590,7 +1660,7 @@ export const messages: Catalog = {
     globalEnabledToast: 'Vorab-Abfangen aktiviert',
     globalDisabledToast: 'Vorab-Abfangen deaktiviert',
     globalDisabledNotice:
-      'Der globale Schalter für das Vorab-Abfangen ist deaktiviert. Alle Anfragen umgehen alle vier Stufen.',
+      'Der globale Schalter für das Vorab-Abfangen ist deaktiviert. Die ersten fünf Stufen werden übersprungen; Anfragen gehen nach der Client-Erkennung direkt zum Versand.',
     deviceBanSwitchLabel: 'Gerätesperre aktivieren',
     deviceBanEnabledToast: 'Gerätesperre aktiviert',
     deviceBanDisabledToast: 'Gerätesperre deaktiviert',
@@ -1764,7 +1834,7 @@ export const messages: Catalog = {
     testButton: 'Testlauf',
     testTitle: 'Abfang-Testlauf',
     testDescription:
-      'Simuliert alle vier Stufen schreibgeschützt ohne Protokollierung, Zählung oder Sperre.',
+      'Simuliert alle sechs Stufen schreibgeschützt ohne Protokollierung, Zählung oder Sperre.',
     testRun: 'Simulation starten',
     testModel: 'Modell',
     testDeviceId: 'Geräte-ID (optional)',

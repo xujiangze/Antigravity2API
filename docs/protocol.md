@@ -1761,15 +1761,16 @@ Shelves, each as "name: description", followed by example plugins as "- name (id
 
 各系统提示档位共用的规则：
 
-- 内置三档的 S = 选中的官方段按官方顺序以 `\n` 相连，再接 `\n\n` 与客户端系统提示 C（C 为空时只有官方段）；`custom` 的 S 为 system 模板输出，模板不含 `{{.Client}}` 时 C 不发往上游；S 为空时省略 `systemInstruction`
+- 内置三档的 S = 选中的官方段按官方顺序以 `\n` 相连；`CLIENT_SYSTEM_PROMPT=system` 时再接 `\n\n` 与客户端系统提示 C（C 为空时只有官方段）；`custom` 的 S 为 system 模板输出，模板不含 `{{.Client}}` 时 C 不发往上游；S 为空时省略 `systemInstruction`
+- **客户端系统提示位置**（`CLIENT_SYSTEM_PROMPT`，默认 `user`）：`user` 把删句后的 C 以 `\n\n` 接在首个带文本且不含函数结果的 user 轮文本最前面（套 user 模板时接在 `.Text` 之前，没有 user 模板时接到该轮首个文本 part 之前），S 只有官方段，与不带 C 时逐字相同；`custom` 档在该位置下 `.Client` 为空；请求没有这样的 user 轮时 C 仍按 `system` 位置处理
 - C 由客户端系统提示按原顺序相连：Anthropic `system` 各 text 块、OpenAI Chat 排在其他消息之前的 system/developer 消息、Responses `instructions` 与排在其他输入项之前的 system/developer 消息以 `\n` 相连，Gemini `systemInstruction.parts` 的 text 直接相连；以 `x-anthropic-billing-header:` 开头的行不计入 C 也不参与会话识别
-- C 与 user 轮中上游拒绝的句子整句删去，见下方「被拒绝的句子」
+- C 同时按 `[system]` 与 `[user]` 规则删去上游拒绝的句子，user 轮按 `[user]` 规则删句，见下方「被拒绝的句子」
 - 会话中途的 system 与 developer 消息由各协议的消息适配处理，留在 S 之外
 - 官方段按段取舍，所选段按运行时字段、实验开关与目录服务端模板渲染
 - 工具只用客户端声明，每个声明占 `tools[]` 一项
 - 会话 UUID 同时用于 `labels.cascade_id`、`labels.root_cascade_id`、`requestId` 的会话段与 `user_information` 的 Conversation ID
 
-**被拒绝的句子：** 上游对 systemInstruction 中含某些客户端身份句与说明文字的请求在 1 秒内返回不带 `reason` 与 `RetryInfo` 的 `429 RESOURCE_EXHAUSTED`，与模型、档位和文字在 S 中的位置无关；user 轮中只有 Codex 的身份句同样被拒绝。这些文字维护在正式仓库的规则列表 `rules/rejected.txt` 中，服务在发送前删去 C 与 user 轮中含规则所匹配文字的整句，其余原文保持不变；同样的文字出现在历史中的模型回答、工具声明与工具结果时照常回答，保持原文。
+**被拒绝的句子：** 上游对 systemInstruction 中含某些客户端身份句与说明文字的请求在 1 秒内返回不带 `reason` 与 `RetryInfo` 的 `429 RESOURCE_EXHAUSTED`，与模型、档位和文字在 S 中的位置无关；user 轮中只有 Codex 的身份句同样被拒绝。这些文字维护在正式仓库的规则列表 `rules/rejected.txt` 中，服务在发送前删去 C（同时按 `[system]` 与 `[user]` 两个节的规则）与 user 轮（按 `[user]` 节）中含规则所匹配文字的整句，其余原文保持不变；同样的文字出现在历史中的模型回答、工具声明与工具结果时照常回答，保持原文。
 
 规则列表的语法：
 
@@ -1794,6 +1795,8 @@ Shelves, each as "name: description", followed by example plugins as "- name (id
 删去后  You and the user share the same workspace.
 ```
 
+**客户端识别：** 请求带客户端系统提示（去首尾空白后非空）时，只有删句前的 C 命中任一规则、且命中文字去掉首尾空白后超过 10 个字符（`[system]` 与 `[user]` 的规则都算），请求才会发往上游；被识别的句子已按上述规则删去。未被识别时 `INTERCEPT_CLIENT_PROMPT=observe` 照常发送，`enforce`（默认）不选号、不出站，对客户端返回 HTTP 400 与固定文案；两种模式都把这份 C 记入待审清单：去首尾空白后开头 2048 字节相同的只记一条并累加次数、模型与来源，全文保存至多 128 KiB，至多 1000 条，超出时淘汰最近最久未出现的一条。本关在前五道风控关卡之后执行，不受前置风控总开关影响，不计违规记次，也不写入拒答缓存。
+
 **模板：** 每个系统提示档位由 system 与 user 两个 Go `text/template` 模板实现：system 模板输出 S，user 模板输出每个含文本的 user 轮（user 模板为空时原样发送）。
 
 - **内置 system 模板：** 由 `internal/prompt/official.txt` 中选中的官方段按顺序以 `\n` 相连，再接 `{{if .Client}}\n\n{{.Client}}{{end}}`：`full` 取全部 12 段，`medium` 取 `identity`、`guidelines`、`communication_style`，`aggressive` 取 `identity`。`plan_execute_protocol` 包在 `{{- if .PlanExecute}}…{{end}}` 中，`featured_plugins` 连同前导换行包在 `{{if .FeaturedPlugins}}…{{end}}` 中
@@ -1802,7 +1805,7 @@ Shelves, each as "name: description", followed by example plugins as "- name (id
 
 | 模板 | 字段或方法 | 内容 |
 | --- | --- | --- |
-| system | `.Client` | 客户端系统提示 C |
+| system | `.Client` | 客户端系统提示 C，`CLIENT_SYSTEM_PROMPT=user` 时为空 |
 | system | `.FeaturedPlugins` | 推荐插件段的货架正文，没有推荐插件时为空 |
 | system | `.ConversationID` | 会话 UUID |
 | system | `.AppDataDir` | 账户设备档案的 `app_data_dir` |
@@ -1812,7 +1815,7 @@ Shelves, each as "name: description", followed by example plugins as "- name (id
 | system | `.ExperimentEnabled <名>` | 账户实时布尔实验开关是否开启 |
 | system | `.PlanExecute` | 目录条目是否带 `plan-execute-config` |
 | system | `.ModelTemplate <段名>` | 渲染目录条目的服务端段模板，无模板时为空 |
-| user | `.Text` | 该轮文本 |
+| user | `.Text` | 该轮文本，`user` 位置下首轮以 C 开头 |
 | user | `.LocalTime` | 该轮首次出现的时间 |
 | user | `.First` | 是否会话首个 user 轮 |
 | user | `.ModelDisplayName` | 目录 `displayName` |
@@ -1878,7 +1881,7 @@ The user changed setting `Model Selection` from None to {{.ModelDisplayName}}. N
 | `{{.ConversationID}}` | 会话 UUID，即 `cascade_id` |
 | `{{.FeaturedPlugins}}` | 推荐插件货架正文，见「插件市场目录」 |
 
-管理端的系统提示预览以 `app_data_dir` 为 `C:\Users\user\.gemini\antigravity`、`os` 为 `windows`、会话 ID 为 `<conversation-id>` 渲染。
+管理端的系统提示预览以 `app_data_dir` 为 `C:\Users\user\.gemini\antigravity`、`os` 为 `windows`、会话 ID 为 `<conversation-id>` 渲染，并按请求中的 `placement`（省略时为已保存的 `CLIENT_SYSTEM_PROMPT`）显示客户端系统提示的位置。
 
 **user 轮包装规则：**
 

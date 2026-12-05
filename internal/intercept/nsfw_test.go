@@ -288,8 +288,8 @@ func TestNSFWLegacyHardRegexMigrationAndShadowTest(t *testing.T) {
 		User:             "trigger custom-forbidden-erotica-tag please",
 		AssistantPrefill: "",
 	})
-	if shadowRes.Blocked || !shadowRes.Shadow || shadowRes.Gate != GateNSFW || len(shadowRes.Steps) != 5 {
-		t.Fatalf("expected shadow TestResult with 5 steps, got %+v", shadowRes)
+	if shadowRes.Blocked || !shadowRes.Shadow || shadowRes.Gate != GateNSFW || len(shadowRes.Steps) != 6 {
+		t.Fatalf("expected shadow TestResult with 6 steps, got %+v", shadowRes)
 	}
 	if shadowRes.Steps[2].Gate != GateNSFW || shadowRes.Steps[2].Status != "shadow" {
 		t.Fatalf("expected step 3 to be nsfw shadow, got %+v", shadowRes.Steps[2])

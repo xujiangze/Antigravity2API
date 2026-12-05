@@ -1,13 +1,20 @@
 import type { RequestRecord } from '@/features/requests/types'
 
-export type StageId = 'device' | 'distill' | 'nsfw' | 'hard-regex' | 'refusal'
+export type StageId = 'device' | 'distill' | 'nsfw' | 'hard-regex' | 'refusal' | 'client-prompt'
 export type ViewKey = 'all' | StageId | 'pass'
 export type InterceptRange = 'today' | '7d' | '30d'
 export type RuleScope = 'all' | 'user' | 'system'
 export type RuleAction = 'strike' | 'ban'
 export type HardRegexCategory = 'jailbreak' | 'crack' | 'custom'
 
-export const STAGES: StageId[] = ['device', 'distill', 'nsfw', 'hard-regex', 'refusal']
+export const STAGES: StageId[] = [
+  'device',
+  'distill',
+  'nsfw',
+  'hard-regex',
+  'refusal',
+  'client-prompt',
+]
 export const VIEW_ORDER: ViewKey[] = [
   'all',
   'device',
@@ -15,6 +22,7 @@ export const VIEW_ORDER: ViewKey[] = [
   'nsfw',
   'hard-regex',
   'refusal',
+  'client-prompt',
   'pass',
 ]
 
@@ -27,6 +35,9 @@ export interface InterceptOverview {
   nsfw_shadow: boolean
   hard_regex_enabled: boolean
   refusal_enabled: boolean
+  // client_prompt_mode 是第 6 关客户端识别的模式，prompt_miss_count 是待审清单的条数
+  client_prompt_mode: ClientPromptMode
+  prompt_miss_count: number
   distill_rules_total: number
   distill_rules_enabled: number
   distill_hard_needles: number
@@ -46,6 +57,9 @@ export interface InterceptOverview {
   total_refusal_hits: number
   total_ban_hits: number
 }
+
+// ClientPromptMode 是第 6 关客户端识别的模式：off 关闭、observe 仅记录、enforce 拦截
+export type ClientPromptMode = 'off' | 'observe' | 'enforce'
 
 // InterceptHitRow 对应 GET /api/intercept/stats 的 blocks 行
 export interface InterceptHitRow {
@@ -369,4 +383,40 @@ export function formatShare(part: number, whole: number): string {
   const pct = (part / whole) * 100
   if (pct < 0.1) return '<0.1%'
   return pct < 10 ? `${pct.toFixed(1)}%` : `${Math.round(pct)}%`
+}
+
+// PromptMiss 对应 internal/intercept 的 PromptMiss：一份未被规则识别、被拦下的客户端系统提示
+export interface PromptMiss {
+  fingerprint: string
+  preview: string
+  chars: number
+  // recognized 表示按当前规则这份系统提示已能识别，规则变化后由服务端后台重算
+  recognized: boolean
+  // observed 为真表示最近一次请求落在仅记录模式，照常放行
+  observed: boolean
+  hit_count: number
+  model: string
+  caller: string
+  created_at: string
+  last_seen_at: string
+}
+
+// PromptMissPage 对应 GET /api/intercept/client-prompt
+export interface PromptMissPage {
+  items: PromptMiss[]
+  total: number
+  // refreshing 为真表示识别结果正在按新规则后台重算，已能识别的标记是旧规则的结论
+  refreshing: boolean
+}
+
+// PromptMissText 对应 GET /api/intercept/client-prompt/{fingerprint}
+export interface PromptMissText extends PromptMiss {
+  text: string
+  sentences: string[]
+}
+
+// PromptMissTest 对应 POST /api/intercept/client-prompt/test
+export interface PromptMissTest {
+  recognized: boolean
+  dropped: string[]
 }

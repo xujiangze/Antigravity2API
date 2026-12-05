@@ -25,12 +25,14 @@ export function HitTable({
     nsfw: m.gateNsfw,
     'hard-regex': m.gateHardRegex,
     refusal: m.gateRefusal,
+    'client-prompt': m.gateClientPrompt,
   }
 
   const keywordLabels: Record<string, string> = {
     exact: m.matchExact,
     similar: m.matchSimilar,
     device: m.matchDevice,
+    unrecognized: m.matchUnrecognized,
   }
 
   if (rows.length === 0) {
@@ -43,7 +45,8 @@ export function HitTable({
     <ul className="divide-y divide-border">
       {rows.map((row) => {
         const displayKeyword =
-          (row.by === 'refusal' || row.by === 'device') && keywordLabels[row.keyword]
+          (row.by === 'refusal' || row.by === 'device' || row.by === 'client-prompt') &&
+          keywordLabels[row.keyword]
             ? keywordLabels[row.keyword]
             : row.keyword || '—'
         const widthPct = Math.max(2, (row.count / top) * 100)

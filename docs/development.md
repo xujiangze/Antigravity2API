@@ -228,6 +228,8 @@ HTTP 请求
 | `SYSTEM_PROMPT` | `full`、`medium`、`aggressive`、`custom` |
 | `SYSTEM_PROMPT_TEMPLATE`、`SYSTEM_PROMPT_USER_TEMPLATE` | 能解析的 Go `text/template` 模板，只引用[模板字段](protocol.md#系统提示与-user-轮)中的字段 |
 | `REJECTED_RULES` | 按[规则列表语法](protocol.md#系统提示与-user-轮)能解析，正则能编译 |
+| `CLIENT_SYSTEM_PROMPT` | `system`、`user` |
+| `INTERCEPT_CLIENT_PROMPT` | `off`、`observe`、`enforce` |
 | `MODEL_MAPPING` | 每项为 `别名:模型 ID`，两边非空 |
 | `API_KEY_ACCOUNTS` | 每项为 `API key:账户\|账户`，账户非空 |
 | `API_KEY_NAMES` | 每项为 `API key:备注名`，备注名非空 |
@@ -270,6 +272,7 @@ HTTP 请求
 - 管理登录配置（`ADMIN_AUTH_ENABLED`、`ADMIN_USERNAME`、`ADMIN_PASSWORD`、`ADMIN_REMEMBER_TIMEOUT`）变化时撤销全部管理会话，包括记住的登录
 - 代理池换成新的 `PROXY` 列表并请求一次检测
 - `REJECTED_RULES` 立即与上游拒绝句列表合并并对后续请求生效
+- `CLIENT_SYSTEM_PROMPT` 与 `INTERCEPT_CLIENT_PROMPT` 对后续请求立即生效
 
 上游代理的选择顺序：账户自设的代理（`direct` 为直连）→ `PROXY` 代理池为账户绑定的代理 → 环境变量 `HTTPS_PROXY`、`HTTP_PROXY` 与 `NO_PROXY` → Windows 当前用户的系统代理设置。不属于某个账户的请求（登录、官方更新清单、在线更新、上游拒绝句列表更新）取 `PROXY` 的第一项。
 
@@ -1060,12 +1063,12 @@ HTTP 请求
 - `tiers` 中 `aggressive` 的 `user` 为空
 - `sections` 每段正文均包在 `{{with .ModelTemplate "<段名>"}}{{.}}\n{{else}}…{{end}}` 中；`featured_plugins` 外层包在 `{{if .FeaturedPlugins}}…{{end}}` 中，`plan_execute_protocol` 外层包在 `{{- if .PlanExecute}}\n…{{end}}` 中
 
-`POST /api/prompt/preview` 接受 `{"tier","system","user"}`，以占位数据渲染档位，返回 `{system, user}`；`tier` 为 `custom` 时渲染请求中的 `system` 与 `user` 模板，其余档位只看 `tier`。请求体不是 JSON 时返回 400 `invalid_request`，档位未知、模板解析或执行出错时返回 400 `invalid_prompt`，`message` 为 Go 模板的错误原文，以 `template: system:<行>:<列>:` 或 `template: user:<行>:<列>:` 标出模板与位置。
+`POST /api/prompt/preview` 接受 `{"tier","system","user","placement"}`，以占位数据渲染档位，返回 `{system, user}`；`placement` 为客户端系统提示位置（`system`、`user`），省略时取已保存的 `CLIENT_SYSTEM_PROMPT`；`tier` 为 `custom` 时渲染请求中的 `system` 与 `user` 模板，其余档位只看 `tier`。请求体不是 JSON 时返回 400 `invalid_request`，档位或位置未知、模板解析或执行出错时返回 400 `invalid_prompt`，`message` 为 Go 模板的错误原文，以 `template: system:<行>:<列>:` 或 `template: user:<行>:<列>:` 标出模板与位置。
 
 | 字段 | 内容 |
 | --- | --- |
-| `system` | 系统指令 |
-| `user` | 首个 user 轮 `<user message>` 包装后的文本 |
+| `system` | 系统指令，`placement=user` 时不含客户端系统提示占位 |
+| `user` | 首个 user 轮 `<user message>` 包装后的文本，`placement=user` 时以 `<client system prompt>` 开头 |
 
 | 占位项 | 值 |
 | --- | --- |
@@ -1132,7 +1135,7 @@ HTTP 请求
 | 接入 | OpenAI、Anthropic 与 Gemini 兼容接口的 base URL（OpenAI 兼容含 Chat 与 Responses 两个协议）、能力与示例、API key 管理、客户端配置片段 |
 | 模型 | 额度组、上下文与输出上限、思考档位、可用账户数、模型映射（可编辑） |
 | 请求 | 进行中请求（可停止，显示当前阶段）、请求记录、用量、日志（上方列出进行中请求） |
-| 设置 | 服务、网络、系统提示（各档位原文、`custom` 模板编辑、上游拒绝句列表与 `REJECTED_RULES`）、调度（含低套餐优先模型、额度保留比例、额度配速、周额度唤醒与模型映射入口）、日志、远程访问、关于 |
+| 设置 | 服务、网络、系统提示（各档位原文、客户端系统提示位置、`custom` 模板编辑、上游拒绝句列表与 `REJECTED_RULES`）、调度（含低套餐优先模型、额度保留比例、额度配速、周额度唤醒与模型映射入口）、日志、远程访问、关于 |
 
 各页面的组成：
 
@@ -1195,7 +1198,7 @@ HTTP 请求
 | --- | --- |
 | 服务 `service` | `LISTEN`、`AUTH_DIR`（带文件夹选择器）、`RUNTIME_DIR`（带文件夹选择器）、API key（链接到接入页）、`MEDIA_OUTPUT`、`MEDIA_BASE_URL` |
 | 网络 `network` | `PROXY`（每行一个）与代理池状态 |
-| 系统提示 `prompt` | `SYSTEM_PROMPT`、原文预览、`SYSTEM_PROMPT_TEMPLATE`、`SYSTEM_PROMPT_USER_TEMPLATE`、上游拒绝句列表状态（立即更新、查看列表）、`REJECTED_RULES` |
+| 系统提示 `prompt` | `SYSTEM_PROMPT`、`CLIENT_SYSTEM_PROMPT`、原文预览、`SYSTEM_PROMPT_TEMPLATE`、`SYSTEM_PROMPT_USER_TEMPLATE`、上游拒绝句列表状态（立即更新、查看列表）、`REJECTED_RULES` |
 | 调度 `scheduling` | `ROUTING_STRATEGY`、`PREFER_LOWER_TIER_MODELS`、`ACCOUNT_CONCURRENCY`、`REQUEST_TIMEOUT`、`FIRST_EVENT_HEDGE`、`FIRST_EVENT_HEDGE_MODELS`、`NONSTREAM_KEEPALIVE`、`FAKE_STREAM`、`QUOTA_REFRESH_INTERVAL`、`QUOTA_RESERVE_PERCENT`、`QUOTA_PACING`、`QUOTA_PACING_WINDOW`、`QUOTA_PACING_PERCENT`、`QUOTA_PACING_HEADROOM_PERCENT`、`WEEKLY_QUOTA_WARMUP`、模型映射（链接到 `/models/mapping`） |
 | 日志 `logging` | `LOG_LEVEL`、`LOG_FORMAT`、`LOG_FILE`、`LOG_MAX_TOTAL_MB`、`REQUEST_LOG_BODIES` |
 | 远程访问 `remote` | `ADMIN_AUTH_ENABLED`、`ADMIN_USERNAME`、`ADMIN_PASSWORD`（已设置时输入框为空并显示占位）、`ADMIN_REMEMBER_TIMEOUT`（单位为小时或天，开启登录后可改）、“退出其他设备”（显示其他会话数，确认后 `DELETE /api/sessions`；没有其他会话时不能点） |
@@ -1213,7 +1216,7 @@ HTTP 请求
 - 自定义系统提示（`SYSTEM_PROMPT=custom`）：
   - `SYSTEM_PROMPT_TEMPLATE` 为按官方段分块的编辑器（`SystemBlocks`）：官方段按官方顺序逐行列出，客户端系统提示排在最后，每行带开关；开启的段展开后仅编辑 `<段名>` 与 `</段名>` 之间的正文，提供“恢复官方原文”与变量插入菜单（`{{.字段}}`）；关闭的段展开显示只读官方原文；顶部“载入预设”以 `GET /api/prompt/templates` 中内置三档模板替换全文
   - `SYSTEM_PROMPT_USER_TEMPLATE` 为等宽文本框，支持“载入预设”（含“不包装”即空模板）与变量插入菜单
-  - 输入停顿 400 ms 后调用 `POST /api/prompt/preview` 渲染，下方显示代入示例数据后的字符数；返回 `invalid_prompt` 时在对应模板下方显示错误中 `template: ` 之后的部分；系统指令为空时显示不带系统指令的说明；“查看原文”对话框默认停在当前档位，`custom` 按当前表单渲染
+  - 输入停顿 400 ms 后调用 `POST /api/prompt/preview` 渲染，下方显示代入示例数据后的字符数；返回 `invalid_prompt` 时在对应模板下方显示错误中 `template: ` 之后的部分；系统指令为空时显示不带系统指令的说明；“查看原文”对话框默认停在当前档位，`custom` 按当前表单渲染，客户端系统提示的位置取表单中的当前选择
 - `.env` 中有取值无效的项时，设置页顶部列出配置项、原值与原因；进程环境变量决定的项带“环境变量”标签（悬停显示变量名）并停用控件
 - 加减按钮到达范围端点时停用；输入框直接键入的值不受按钮范围限制，按“可提交的值”校验，与服务端一致
 - `FIRST_EVENT_HEDGE` 为关闭、自动与自定义三选一，自定义时显示秒数输入框（加减按钮范围 1–3600）；切到自定义时填入 `GET /api/first-event-latency` 中样本最多模型的 p95 向上取整秒数（无样本时填 60），下方显示该模型近期 p95 作参考；`FIRST_EVENT_HEDGE_MODELS` 与 `PREFER_LOWER_TIER_MODELS` 均以开关逐个勾选模型

@@ -36,6 +36,7 @@ var Keys = []string{
 	"SYSTEM_PROMPT",
 	"SYSTEM_PROMPT_TEMPLATE",
 	"SYSTEM_PROMPT_USER_TEMPLATE",
+	"CLIENT_SYSTEM_PROMPT",
 	"REJECTED_RULES",
 	"INTERCEPT_ENABLED",
 	"INTERCEPT_HARD_RULES_ENABLED",
@@ -47,6 +48,7 @@ var Keys = []string{
 	"INTERCEPT_STRIKE_LIMIT",
 	"INTERCEPT_STRIKE_WINDOW",
 	"INTERCEPT_EXEMPT_LOOPBACK",
+	"INTERCEPT_CLIENT_PROMPT",
 	"MODEL_MAPPING",
 	"MEDIA_OUTPUT",
 	"MEDIA_BASE_URL",
@@ -81,6 +83,12 @@ var RestartKeys = []string{"LISTEN", "AUTH_DIR", "RUNTIME_DIR"}
 
 // systemPrompts 是系统提示档位：全保留、中等、激进与自定义
 var systemPrompts = []string{string(prompt.TierFull), string(prompt.TierMedium), string(prompt.TierAggressive), string(prompt.TierCustom)}
+
+// clientPlacements 是客户端系统提示的位置：接在官方段之后，或放到首轮 user 的文本最前面
+var clientPlacements = []string{string(prompt.PlacementSystem), string(prompt.PlacementUser)}
+
+// clientPromptModes 是客户端识别关的模式：关闭、仅记录与拦截
+var clientPromptModes = []string{intercept.ClientPromptOff, intercept.ClientPromptObserve, intercept.ClientPromptEnforce}
 
 // mediaOutputs 是 MEDIA_OUTPUT 的取值：inline 以 data URL 内联，url 保存后以本服务链接引用
 var mediaOutputs = []string{"inline", "url"}
@@ -125,9 +133,11 @@ type Config struct {
 	SystemPromptTemplate string
 	// SystemPromptUserTemplate 是 custom 档的 user 轮模板，为空时 user 轮不包装
 	SystemPromptUserTemplate string
+	// ClientSystemPrompt 是客户端系统提示的位置：system 接在官方段之后，user 放到首个带文本的 user 轮文本最前面
+	ClientSystemPrompt string
 	// RejectedRules 是与上游拒绝句列表合并使用的自定义规则，语法同 rules/rejected.txt，默认为 prompt.DefaultRejectedRules
 	RejectedRules string
-	// InterceptEnabled 控制选号出站前的前置风控总开关
+	// InterceptEnabled 控制选号出站前的前置风控总开关（不影响客户端识别关）
 	InterceptEnabled bool
 	// InterceptHardRulesEnabled 为旧版硬规则开关，仅在首次缺少 hard-regex-rules.json 时用于自动迁移
 	InterceptHardRulesEnabled bool
@@ -147,6 +157,8 @@ type Config struct {
 	InterceptStrikeWindow time.Duration
 	// InterceptExemptLoopback 为真时本机无转发头的回环直连免封设备（蒸馏检测、硬正则与拒答缓存照常拦截）
 	InterceptExemptLoopback bool
+	// InterceptClientPrompt 是第 6 关客户端识别的模式：off 关闭、observe 仅记录、enforce 拦截；不受 InterceptEnabled 影响
+	InterceptClientPrompt string
 	// ModelMapping 是客户端模型名到目录模型 ID 的映射，按书写顺序匹配
 	ModelMapping []ModelAlias
 	// MediaOutput 是 Chat、Messages 正文与 Images url 格式中生成媒体的输出方式
@@ -215,6 +227,7 @@ func Default() Config {
 		SystemPrompt:               "full",
 		SystemPromptTemplate:       prompt.Builtins[prompt.TierMedium].System,
 		SystemPromptUserTemplate:   prompt.Builtins[prompt.TierMedium].User,
+		ClientSystemPrompt:         string(prompt.PlacementUser),
 		RejectedRules:              prompt.DefaultRejectedRules,
 		InterceptEnabled:           true,
 		InterceptHardRulesEnabled:  true,
@@ -225,6 +238,7 @@ func Default() Config {
 		InterceptStrikeLimit:       3,
 		InterceptStrikeWindow:      24 * time.Hour,
 		InterceptExemptLoopback:    true,
+		InterceptClientPrompt:      intercept.ClientPromptEnforce,
 		MediaOutput:                "inline",
 		AccountConcurrency:         2,
 		RoutingStrategy:            "round-robin",
@@ -337,6 +351,7 @@ func (c *Config) Set(values map[string]string) error {
 	if value, ok := values["SYSTEM_PROMPT_USER_TEMPLATE"]; ok {
 		c.SystemPromptUserTemplate = value
 	}
+	text("CLIENT_SYSTEM_PROMPT", &c.ClientSystemPrompt)
 	if value, ok := values["REJECTED_RULES"]; ok {
 		c.RejectedRules = value
 	}
@@ -352,6 +367,7 @@ func (c *Config) Set(values map[string]string) error {
 	integer("INTERCEPT_STRIKE_LIMIT", &c.InterceptStrikeLimit)
 	duration("INTERCEPT_STRIKE_WINDOW", &c.InterceptStrikeWindow)
 	boolean("INTERCEPT_EXEMPT_LOOPBACK", &c.InterceptExemptLoopback)
+	text("INTERCEPT_CLIENT_PROMPT", &c.InterceptClientPrompt)
 	if value, ok := values["MODEL_MAPPING"]; ok && err == nil {
 		c.ModelMapping, err = parseModelMapping(value)
 	}
@@ -407,6 +423,7 @@ func (c Config) Values() map[string]string {
 		"SYSTEM_PROMPT":                 c.SystemPrompt,
 		"SYSTEM_PROMPT_TEMPLATE":        c.SystemPromptTemplate,
 		"SYSTEM_PROMPT_USER_TEMPLATE":   c.SystemPromptUserTemplate,
+		"CLIENT_SYSTEM_PROMPT":          c.ClientSystemPrompt,
 		"REJECTED_RULES":                c.RejectedRules,
 		"INTERCEPT_ENABLED":             strconv.FormatBool(c.InterceptEnabled),
 		"INTERCEPT_HARD_RULES_ENABLED":  strconv.FormatBool(c.InterceptHardRulesEnabled),
@@ -418,6 +435,7 @@ func (c Config) Values() map[string]string {
 		"INTERCEPT_STRIKE_LIMIT":        strconv.Itoa(c.InterceptStrikeLimit),
 		"INTERCEPT_STRIKE_WINDOW":       formatDuration(c.InterceptStrikeWindow),
 		"INTERCEPT_EXEMPT_LOOPBACK":     strconv.FormatBool(c.InterceptExemptLoopback),
+		"INTERCEPT_CLIENT_PROMPT":       c.InterceptClientPrompt,
 		"MODEL_MAPPING":                 formatModelMapping(c.ModelMapping),
 		"MEDIA_OUTPUT":                  c.MediaOutput,
 		"MEDIA_BASE_URL":                c.MediaBaseURL,
@@ -505,8 +523,14 @@ var checks = []struct {
 		}
 		return nil
 	}},
-	{[]string{"SYSTEM_PROMPT_TEMPLATE", "SYSTEM_PROMPT_USER_TEMPLATE"}, func(c Config) error {
-		if _, err := prompt.New(prompt.TierCustom, prompt.Custom{System: c.SystemPromptTemplate, User: c.SystemPromptUserTemplate}); err != nil {
+	{[]string{"CLIENT_SYSTEM_PROMPT"}, func(c Config) error {
+		if !slices.Contains(clientPlacements, c.ClientSystemPrompt) {
+			return fmt.Errorf("CLIENT_SYSTEM_PROMPT 必须是 %s", strings.Join(clientPlacements, "、"))
+		}
+		return nil
+	}},
+	{[]string{"SYSTEM_PROMPT_TEMPLATE", "SYSTEM_PROMPT_USER_TEMPLATE", "CLIENT_SYSTEM_PROMPT"}, func(c Config) error {
+		if _, err := prompt.New(prompt.TierCustom, prompt.Custom{System: c.SystemPromptTemplate, User: c.SystemPromptUserTemplate}, prompt.Placement(c.ClientSystemPrompt)); err != nil {
 			return fmt.Errorf("SYSTEM_PROMPT_TEMPLATE 或 SYSTEM_PROMPT_USER_TEMPLATE 无效: %w", err)
 		}
 		return nil
@@ -538,6 +562,12 @@ var checks = []struct {
 	{[]string{"INTERCEPT_STRIKE_WINDOW"}, func(c Config) error {
 		if c.InterceptStrikeWindow < time.Minute {
 			return fmt.Errorf("INTERCEPT_STRIKE_WINDOW 不能小于 1m")
+		}
+		return nil
+	}},
+	{[]string{"INTERCEPT_CLIENT_PROMPT"}, func(c Config) error {
+		if !slices.Contains(clientPromptModes, c.InterceptClientPrompt) {
+			return fmt.Errorf("INTERCEPT_CLIENT_PROMPT 必须是 %s", strings.Join(clientPromptModes, "、"))
 		}
 		return nil
 	}},
@@ -652,6 +682,7 @@ func (c Config) InterceptPolicy() intercept.Policy {
 		StrikeLimit:       c.InterceptStrikeLimit,
 		StrikeWindow:      c.InterceptStrikeWindow,
 		ExemptLoopback:    c.InterceptExemptLoopback,
+		ClientPrompt:      c.InterceptClientPrompt,
 	}
 }
 

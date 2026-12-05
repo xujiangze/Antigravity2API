@@ -1062,8 +1062,13 @@ export const messages: Catalog = {
     blockOpen: 'Modifier',
     blockText: 'Texte',
     blockView: 'Voir le texte de la section {name}',
+    clientPlacementUser: 'Premier tour user',
+    clientPlacementSystem: 'Après les sections officielles',
+    clientPlacementHint:
+      'Où va le prompt système fourni par la requête du client. Après les sections officielles, il reste dans l’instruction système que l’amont analyse à la recherche de phrases refusées. Dans le premier tour user, l’instruction système ne contient que les sections officielles, identiques au client officiel. Dans les deux placements, il est nettoyé par les règles [system] et [user].',
+    clientPlacement: 'Placement du prompt système client',
     blockClientHint:
-      'Le prompt système fourni par la requête du client, placé après les sections officielles ; il n’est pas envoyé si la requête n’en a pas.',
+      'Le prompt système fourni par la requête du client ; son emplacement dépend du placement du prompt système client, et rien n’est affiché ici lorsqu’il est placé dans le tour user.',
     blockOtherHint: 'Texte hors des sections officielles, envoyé à l’endroit où il se trouve.',
     secIdentityHint:
       'Se présente comme Antigravity, un assistant de code qui programme en binôme avec l’utilisateur.',
@@ -1469,9 +1474,74 @@ export const messages: Catalog = {
     apply: 'Appliquer',
   },
   intercept: {
+    gateClientPrompt: 'Reconnaissance du client',
+    gateClientPromptDesc:
+      'Étape 6 : une requête qui contient un prompt système n’est envoyée que si celui-ci correspond à une règle de la liste des refus amont ou des règles personnalisées (texte correspondant de plus de 10 caractères). Les prompts inconnus sont bloqués localement, jamais envoyés, sans compte de violation, et listés pour examen. Ce filtre ignore l’interrupteur global.',
+    matchUnrecognized: 'non reconnu',
+    clientPromptTitle: 'Reconnaissance du client (liste blanche)',
+    clientPromptDescription:
+      'Seuls les clients reconnus passent. Chaque nouvelle phrase de la liste amont coûte un compte à découvrir ; ici c’est l’inverse : un prompt système jamais vu n’est pas envoyé tant qu’aucune règle ne le couvre.',
+    clientPromptModeLabel: 'Mode',
+    clientPromptModeHint:
+      'Bloquer arrête les requêtes non reconnues avant l’envoi. Observer les laisse passer mais les liste, pour voir ce qui serait bloqué avant d’activer. Désactivé ne vérifie pas.',
+    clientPromptModeOff: 'Désactivé',
+    clientPromptModeObserve: 'Observer',
+    clientPromptModeEnforce: 'Bloquer',
+    clientPromptRulesHint: 'La reconnaissance utilise les',
+    clientPromptRulesLink: 'règles personnalisées',
+    searchPromptMisses: 'Rechercher prompt, modèle ou origine',
+    missStatusFilter: 'Filtrer par état',
+    missStatusAll: 'Tous',
+    missStatusPending: 'Toujours non reconnus',
+    missStatusRecognized: 'Reconnus',
+    clearPromptMisses: 'Vider la liste',
+    missRefreshing:
+      'Les règles viennent de changer. La reconnaissance de chaque fiche est recalculée en arrière-plan ; actualisez dans un instant pour voir le résultat.',
+    emptyPromptMissesTitle: 'Aucun prompt système bloqué',
+    emptyPromptMissesDescription:
+      'Les prompts système qui ne correspondent à aucune règle apparaissent ici. Examinez-les et autorisez ceux qui sont légitimes.',
+    tabPromptMisses: 'Liste d’examen',
+    colPrompt: 'Prompt système',
+    colStatus: 'État',
+    colCaller: 'Origine',
+    promptChars: '{count} car.',
+    missRecognized: 'Reconnu',
+    missObserved: 'Observé',
+    missBlocked: 'Bloqué',
+    allowPrompt: 'Autoriser',
+    deletePromptMiss: 'Supprimer',
+    deletedPromptMiss: 'Fiche supprimée',
+    clearPromptMissesTitle: 'Vider la liste d’examen',
+    clearPromptMissesDescription:
+      '{count} fiches vont être supprimées. Les clients bloqués restent bloqués.',
+    allowTitle: 'Autoriser le client',
+    allowDescription:
+      'Ajoute une phrase de ce prompt système aux règles personnalisées. Les requêtes qui la contiennent sont ensuite reconnues ; la phrase est retirée avant l’envoi et le reste part tel quel.',
+    allowFullPrompt: 'Prompt système complet',
+    allowCopy: 'Copier le texte',
+    allowCopied: 'Copié',
+    allowAlreadyRecognized:
+      'Les règles actuelles reconnaissent déjà ce prompt système. Rien à autoriser.',
+    allowRulesLocked:
+      '{key} est défini par l’environnement du processus. Ajoutez la règle à la main.',
+    allowPick: 'Choisir une phrase à ajouter aux règles personnalisées',
+    allowNoCandidate: 'Le début ne contient aucune phrase assez longue. Écrivez-en une ci-dessous.',
+    allowCustom: 'Écrire une phrase',
+    allowCustomPlaceholder: 'ex. You are Kilo, a skilled engineer.',
+    allowLabel: 'Nom du client (facultatif, écrit en commentaire dans la règle)',
+    allowLabelPlaceholder: 'ex. Kilo',
+    allowTest: 'Tester',
+    allowTestRecognized: 'Reconnu une fois ajouté aux règles',
+    allowTestUnrecognized:
+      'Toujours non reconnu : le texte correspondant doit dépasser 10 caractères',
+    allowWillDrop: 'Retiré avant l’envoi :',
+    allowDone: 'Ajouté aux règles personnalisées',
+    allowDoneRecognized:
+      'Ajouté aux règles personnalisées ; ces requêtes sont maintenant reconnues',
+    allowConfirm: 'Ajouter la règle et autoriser',
     title: 'Contrôle des risques',
     description:
-      'Bloque les invites à haut risque et les refus amont répétés ou similaires avant le routage, et bannit les appareils clients récidivistes',
+      'Bloque avant le routage les invites à haut risque, les refus amont répétés ou similaires et les prompts système de clients non reconnus, et bannit les appareils clients récidivistes',
     refresh: 'Actualiser',
     loadFailed: 'Impossible de charger l’état du contrôle des risques',
     statStatus: 'Moteur',
@@ -1596,7 +1666,7 @@ export const messages: Catalog = {
     globalEnabledToast: 'Interception préalable activée',
     globalDisabledToast: 'Interception préalable désactivée',
     globalDisabledNotice:
-      'L’interrupteur global d’interception est désactivé. Toutes les requêtes contournent les quatre filtres.',
+      'L’interrupteur global d’interception est désactivé. Les cinq premiers filtres sont ignorés et les requêtes partent dès qu’elles passent la reconnaissance du client.',
     deviceBanSwitchLabel: 'Activer le ban appareil',
     deviceBanEnabledToast: 'Bannissement d’appareil activé',
     deviceBanDisabledToast: 'Bannissement d’appareil désactivé',
@@ -1635,7 +1705,7 @@ export const messages: Catalog = {
     locateRule: 'Localiser la règle',
     allFeedTitle: 'Journal des blocages',
     allFeedHint:
-      'Requêtes bloquées par les quatre filtres, les plus récentes en premier. Cliquez pour inspecter.',
+      'Requêtes bloquées par les filtres locaux, les plus récentes en premier. Cliquez pour inspecter.',
     stageFeedTitle: 'Blocages récents',
     stageFeedHint:
       'Requêtes bloquées par ce filtre. Cliquez sur une ligne pour vérifier le contenu.',
@@ -1645,7 +1715,7 @@ export const messages: Catalog = {
     passReasonsTitle: 'Répartition des passages',
     passReasonsHint: 'Requêtes ayant franchi tous les filtres locaux vers l’amont.',
     emptyPass: 'Aucune requête transmise sur cette période.',
-    passCleanLabel: '4 filtres franchis',
+    passCleanLabel: 'Tous les filtres franchis',
     passCleanHint: 'Analysée sans déclencher de règle',
     passUncheckedLabel: 'Ignorée (désactivé)',
     passUncheckedHint: 'Transmise lorsque l’interrupteur global était désactivé',
@@ -1775,8 +1845,7 @@ export const messages: Catalog = {
     batchImportConfirm: 'Importer',
     testButton: 'Simuler',
     testTitle: 'Simulation d’interception',
-    testDescription:
-      'Simule les quatre filtres en lecture seule sans journaliser, compter ni bannir.',
+    testDescription: 'Simule les six filtres en lecture seule sans journaliser, compter ni bannir.',
     testRun: 'Lancer le test',
     testModel: 'Modèle',
     testDeviceId: 'ID appareil simulé (optionnel)',

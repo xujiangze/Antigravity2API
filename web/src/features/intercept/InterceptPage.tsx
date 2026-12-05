@@ -10,6 +10,7 @@ import { PageHeader } from '@/components/ui/page'
 import { Segmented } from '@/components/ui/segmented'
 import { Switch } from '@/components/ui/switch'
 import { toast } from '@/components/ui/toast'
+import { ClientPromptGateSettings } from '@/features/intercept/ClientPromptGateSettings'
 import { DeviceGateSettings } from '@/features/intercept/DeviceGateSettings'
 import { DistillSettings } from '@/features/intercept/DistillSettings'
 import { GateRail, type GateState } from '@/features/intercept/GateRail'
@@ -210,6 +211,13 @@ export function InterceptPage() {
           : 'on',
     'hard-regex': !ov ? 'loading' : globalEnabled && ov.hard_regex_enabled ? 'on' : 'off',
     refusal: !ov ? 'loading' : globalEnabled && ov.refusal_enabled ? 'on' : 'off',
+    'client-prompt': !ov
+      ? 'loading'
+      : ov.client_prompt_mode === 'enforce'
+        ? 'on'
+        : ov.client_prompt_mode === 'observe'
+          ? 'shadow'
+          : 'off',
   }
 
   const stageMeta: Record<StageId, { name: string; does: string }> = {
@@ -218,6 +226,7 @@ export function InterceptPage() {
     nsfw: { name: m.gateNsfw, does: m.gateNsfwDesc },
     'hard-regex': { name: m.gateHardRegex, does: m.gateHardRegexDesc },
     refusal: { name: m.gateRefusal, does: m.gateRefusalDesc },
+    'client-prompt': { name: m.gateClientPrompt, does: m.gateClientPromptDesc },
   }
 
   const stage: StageId | null = STAGES.includes(view as StageId) ? (view as StageId) : null
@@ -475,8 +484,10 @@ export function InterceptPage() {
               <NsfwSettings focusRule={focusRule} onDirtyChange={onDirtyChange} />
             ) : stage === 'hard-regex' ? (
               <HardRegexSettings focusRule={focusRule} onDirtyChange={onDirtyChange} />
-            ) : (
+            ) : stage === 'refusal' ? (
               <RefusalGateSettings onDirtyChange={onDirtyChange} />
+            ) : (
+              <ClientPromptGateSettings onDirtyChange={onDirtyChange} />
             )}
           </div>
         )}

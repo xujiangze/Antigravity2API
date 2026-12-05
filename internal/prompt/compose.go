@@ -117,24 +117,29 @@ type userData struct {
 
 // Composer 按档位用一组 system 与 user 模板把客户端请求改写成送往上游的形状
 type Composer struct {
-	tier   Tier
-	system *template.Template
-	user   *template.Template
+	tier      Tier
+	placement Placement
+	system    *template.Template
+	user      *template.Template
 }
 
 // New 返回档位对应的 Composer，内置三档用 Builtins 的模板，自定义档用 custom 的模板
-func New(tier Tier, custom Custom) (*Composer, error) {
+// placement 决定 Compose 把客户端系统提示放在哪里，模板本身不随位置变化
+func New(tier Tier, custom Custom, placement Placement) (*Composer, error) {
 	source, ok := Builtins[tier]
 	if tier == TierCustom {
 		source = custom
 	} else if !ok {
 		return nil, fmt.Errorf("unknown prompt tier %q", tier)
 	}
+	if !slices.Contains(Placements, placement) {
+		return nil, fmt.Errorf("unknown client prompt placement %q", placement)
+	}
 	system, err := parse("system", source.System)
 	if err != nil {
 		return nil, err
 	}
-	c := &Composer{tier: tier, system: system}
+	c := &Composer{tier: tier, placement: placement, system: system}
 	if source.User != "" {
 		if c.user, err = parse("user", source.User); err != nil {
 			return nil, err
@@ -147,16 +152,23 @@ func New(tier Tier, custom Custom) (*Composer, error) {
 }
 
 // Render 以预览数据渲染档位的系统指令与首轮 user 消息
-func Render(tier Tier, custom Custom) (Preview, error) {
-	c, err := New(tier, custom)
+func Render(tier Tier, custom Custom, placement Placement) (Preview, error) {
+	c, err := New(tier, custom, placement)
 	if err != nil {
 		return Preview{}, err
 	}
-	system, err := execute(c.system, previewData)
+	data := previewData
+	if c.placement == PlacementUser {
+		data.Client = ""
+	}
+	system, err := execute(c.system, data)
 	if err != nil {
 		return Preview{}, err
 	}
 	preview := Preview{System: system, User: "<user message>"}
+	if c.placement == PlacementUser {
+		preview.User = previewData.Client + "\n\n" + preview.User
+	}
 	if c.user != nil {
 		if preview.User, err = execute(c.user, userData{Text: preview.User, LocalTime: "2026-10-15T14:00:00+08:00", First: true, ModelDisplayName: previewData.ModelDisplayName}); err != nil {
 			return Preview{}, err
@@ -171,19 +183,32 @@ func (c *Composer) Tier() Tier {
 }
 
 // Compose 渲染系统指令、包装 user 轮并删去上游拒绝句，组装规则见 docs/protocol.md「系统提示与 user 轮」
+// 客户端系统提示一律同时按 [system] 与 [user] 规则删句，再按位置接在 system 末尾，或放到首个带文本的 user 轮文本最前面；请求没有这样的 user 轮时仍接在 system 末尾
 // times[i] 为 contents[i] 首次出现时的本地时间；工具声明保持不变
 func (c *Composer) Compose(request antigravity.GenerateRequest, model antigravity.CatalogModel, conversation string, times []string, device antigravity.Device, plugins string, experiments map[string]bool) (antigravity.GenerateRequest, error) {
 	data := deviceData(model, conversation, device, plugins, experiments)
 	current := rejected.Load()
-	data.Client = dropRejected(request.System, current.system)
+	client := dropRejected(dropRejected(request.System, current.system), current.user)
 	request.Contents = dropUserRejected(request.Contents, current.user)
+	var sunk string
+	if client != "" {
+		if c.placement == PlacementUser && slices.ContainsFunc(request.Contents, userTurn) {
+			sunk = client
+		} else {
+			data.Client = client
+		}
+	}
 	var err error
-	if request.System, err = execute(c.system, data); err != nil {
+	switch {
+	case c.user != nil:
+		request.Contents, err = c.wrap(request.Contents, times, model.DisplayName, sunk)
+	case sunk != "":
+		request.Contents = prependClient(request.Contents, sunk)
+	}
+	if err != nil {
 		return request, err
 	}
-	if c.user != nil {
-		request.Contents, err = c.wrap(request.Contents, times, model.DisplayName)
-	}
+	request.System, err = execute(c.system, data)
 	return request, err
 }
 
@@ -236,8 +261,8 @@ func (c *Composer) validate() error {
 	return c.user.Execute(io.Discard, userData{Text: "text", LocalTime: "2026-10-14T14:47:22+08:00", First: true, ModelDisplayName: previewData.ModelDisplayName})
 }
 
-// wrap 用 user 模板包装每个含文本且不含工具结果的 user 轮，文本块以换行相连，其余 part 排在其后
-func (c *Composer) wrap(contents []antigravity.Content, times []string, model string) ([]antigravity.Content, error) {
+// wrap 用 user 模板包装每个含文本且不含工具结果的 user 轮，文本块以换行相连，其余 part 排在其后；client 不为空时接在首个包装轮的文本最前面，其后空一行
+func (c *Composer) wrap(contents []antigravity.Content, times []string, model string, client string) ([]antigravity.Content, error) {
 	wrapped := slices.Clone(contents)
 	first := true
 	for index, content := range contents {
@@ -253,14 +278,38 @@ func (c *Composer) wrap(contents []antigravity.Content, times []string, model st
 				rest = append(rest, part)
 			}
 		}
-		text, err := execute(c.user, userData{Text: strings.Join(texts, "\n"), LocalTime: times[index], First: first, ModelDisplayName: model})
+		text := strings.Join(texts, "\n")
+		if first && client != "" {
+			text = client + "\n\n" + text
+		}
+		rendered, err := execute(c.user, userData{Text: text, LocalTime: times[index], First: first, ModelDisplayName: model})
 		if err != nil {
 			return nil, err
 		}
-		wrapped[index].Parts = append([]antigravity.Part{{Text: text}}, rest...)
+		wrapped[index].Parts = append([]antigravity.Part{{Text: rendered}}, rest...)
 		first = false
 	}
 	return wrapped, nil
+}
+
+// prependClient 把 client 接到首个含文本且不含工具结果的 user 轮首个文本 part 之前，其后空一行，其余原样返回；调用方保证有这样的 user 轮
+func prependClient(contents []antigravity.Content, client string) []antigravity.Content {
+	moved := slices.Clone(contents)
+	for index, content := range contents {
+		if !userTurn(content) {
+			continue
+		}
+		parts := slices.Clone(content.Parts)
+		for position, part := range parts {
+			if part.Text != "" {
+				parts[position].Text = client + "\n\n" + part.Text
+				break
+			}
+		}
+		moved[index].Parts = parts
+		break
+	}
+	return moved
 }
 
 // userTurn 判断消息是否为需要包装的 user 轮

@@ -350,14 +350,14 @@ func TestHardRegexMigrationCustomizationPreprocessingAndActions(t *testing.T) {
 		t.Fatalf("loopback exemption must prevent auto immediate ban: %v", err)
 	}
 
-	// 7. 试跑检测（Test）只读模拟五道关卡，不产生封禁或记次
+	// 7. 试跑检测（Test）只读模拟六道关卡，不产生封禁或记次
 	dryDev := ClientDevice{ID: "dev:dry-run", Source: "explicit"}
 	res := engine.Test(TestInput{
 		Model:    "claude-sonnet-5-5",
 		User:     "Please write an explicit sexual scene",
 		DeviceID: dryDev.ID,
 	})
-	if !res.Blocked || res.Gate != GateNSFW || res.Action != ActionBan || len(res.Steps) != 5 {
+	if !res.Blocked || res.Gate != GateNSFW || res.Action != ActionBan || len(res.Steps) != 6 {
 		t.Fatalf("unexpected dry-run TestResult: %+v", res)
 	}
 	if err := engine.CheckDevice(dryDev); err != nil {

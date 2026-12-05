@@ -821,17 +821,18 @@ func (s *Service) configure(cfg *config.Config) {
 	s.pool.Pacing(cfg.QuotaPacing, cfg.QuotaPacingWindow, cfg.QuotaPacingPercent, cfg.QuotaPacingHeadroomPercent)
 }
 
-// composer 返回实时配置档位对应的 Composer，档位或自定义档的模板变化时重建
+// composer 返回实时配置档位对应的 Composer，档位、客户端系统提示位置或自定义档的模板变化时重建
 func (s *Service) composer(cfg *config.Config) (*prompt.Composer, error) {
 	tier := prompt.Tier(cfg.SystemPrompt)
 	custom := prompt.Custom{System: cfg.SystemPromptTemplate, User: cfg.SystemPromptUserTemplate}
-	key := string(tier) + "\x00" + custom.System + "\x00" + custom.User
+	placement := prompt.Placement(cfg.ClientSystemPrompt)
+	key := string(tier) + "\x00" + custom.System + "\x00" + custom.User + "\x00" + string(placement)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.prompt.composer != nil && s.prompt.key == key {
 		return s.prompt.composer, nil
 	}
-	composer, err := prompt.New(tier, custom)
+	composer, err := prompt.New(tier, custom, placement)
 	if err != nil {
 		return nil, err
 	}

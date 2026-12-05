@@ -169,11 +169,12 @@ func (s *Service) model(request antigravity.GenerateRequest) (antigravity.Catalo
 func (s *Service) Generate(ctx context.Context, request antigravity.GenerateRequest) (<-chan antigravity.Event, error) {
 	request.System = dropBilling(request.System)
 	device := intercept.DeviceFrom(ctx).WithExplicit(request.ClientDevice)
-	sanitizedSystem, sanitizedContents := prompt.Sanitize(request.System, request.Contents)
+	sanitizedSystem, sanitizedContents, recognized := prompt.Scan(request.System, request.Contents)
 	hasTools := len(request.Tools.Functions) > 0 || len(request.Tools.GoogleSearch) > 0 || request.Tools.Search != nil
 	prepared, err := s.intercept.Check(intercept.CheckInput{
 		Device:            device,
 		Model:             request.Model,
+		ClientPrompt:      &intercept.ClientPrompt{System: request.System, Recognized: recognized},
 		SanitizedSystem:   sanitizedSystem,
 		SanitizedContents: sanitizedContents,
 		Suffix:            request.Suffix,

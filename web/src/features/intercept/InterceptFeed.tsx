@@ -34,6 +34,7 @@ export function InterceptFeed({
     nsfw: m.gateNsfw,
     'hard-regex': m.gateHardRegex,
     refusal: m.gateRefusal,
+    'client-prompt': m.gateClientPrompt,
     upstream: m.upstreamRefusalTag,
   }
 
@@ -41,6 +42,7 @@ export function InterceptFeed({
     exact: m.matchExact,
     similar: m.matchSimilar,
     device: m.matchDevice,
+    unrecognized: m.matchUnrecognized,
   }
 
   if (loading) {
@@ -73,7 +75,8 @@ export function InterceptFeed({
         const isUpstream = gateKey === 'upstream'
         const rawKeyword = verdict?.keyword ?? ''
         const evidence =
-          (gateKey === 'refusal' || gateKey === 'device') && keywordLabels[rawKeyword]
+          (gateKey === 'refusal' || gateKey === 'device' || gateKey === 'client-prompt') &&
+          keywordLabels[rawKeyword]
             ? keywordLabels[rawKeyword]
             : rawKeyword || row.error || '—'
         const caller = row.api_key || row.client_ip || m.anonymousCaller

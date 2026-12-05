@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
+import { invalidate, settingsDependents } from '@/app/sync'
 import type {
   DeviceBan,
   DevicesResponse,
@@ -13,6 +14,9 @@ import type {
   InterceptStats,
   NSFWConfig,
   NSFWView,
+  PromptMissPage,
+  PromptMissTest,
+  PromptMissText,
   RefusalPage,
   TestInterceptInput,
   TestInterceptResult,
@@ -224,6 +228,81 @@ export function useClearDeviceBans() {
   const client = useQueryClient()
   return useMutation({
     mutationFn: () => api<{ cleared: number }>('/api/intercept/devices', { method: 'DELETE' }),
+    onSuccess: async () => {
+      await client.invalidateQueries({ queryKey: interceptKey })
+    },
+  })
+}
+
+// usePromptMisses 分页读取客户端识别的待审清单，q 匹配系统提示、模型、来源与指纹，status 取 pending 或 recognized
+export function usePromptMisses(q: string, status: string, limit = 50, offset = 0) {
+  return useQuery({
+    queryKey: [...interceptKey, 'client-prompt', q, status, limit, offset],
+    queryFn: () => {
+      const params = new URLSearchParams()
+      if (q.trim()) params.set('q', q.trim())
+      if (status) params.set('status', status)
+      params.set('limit', String(limit))
+      params.set('offset', String(offset))
+      return api<PromptMissPage>('/api/intercept/client-prompt?' + params.toString())
+    },
+  })
+}
+
+// usePromptMiss 读取一条待审记录的系统提示全文与开头的几句，fingerprint 为空时不读取
+export function usePromptMiss(fingerprint: string | null) {
+  return useQuery({
+    queryKey: [...interceptKey, 'client-prompt', 'item', fingerprint],
+    queryFn: () =>
+      api<PromptMissText>('/api/intercept/client-prompt/' + encodeURIComponent(fingerprint ?? '')),
+    enabled: fingerprint !== null,
+  })
+}
+
+// useTestPromptMiss 只读试算：把选中的句子加进现有规则后，这份系统提示能否被识别、会删去哪些句子
+export function useTestPromptMiss() {
+  return useMutation({
+    mutationFn: (payload: { fingerprint: string; sentences: string[] }) =>
+      api<PromptMissTest>('/api/intercept/client-prompt/test', { method: 'POST', json: payload }),
+  })
+}
+
+// useAllowPromptMiss 把选中的句子加进自定义规则并放行，成功后重读设置（自定义规则变了）与风控数据
+export function useAllowPromptMiss() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (payload: { fingerprint: string; sentences: string[]; label?: string }) =>
+      api<{ allowed: boolean; recognized: boolean }>('/api/intercept/client-prompt/allow', {
+        method: 'POST',
+        json: payload,
+      }),
+    onSuccess: async () => {
+      await client.invalidateQueries({ queryKey: ['settings'] })
+      invalidate(client, settingsDependents)
+    },
+  })
+}
+
+// useDeletePromptMiss 删除一条待审记录
+export function useDeletePromptMiss() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (fingerprint: string) =>
+      api<{ deleted: boolean }>('/api/intercept/client-prompt/' + encodeURIComponent(fingerprint), {
+        method: 'DELETE',
+      }),
+    onSuccess: async () => {
+      await client.invalidateQueries({ queryKey: interceptKey })
+    },
+  })
+}
+
+// useClearPromptMisses 清空待审清单
+export function useClearPromptMisses() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: () =>
+      api<{ cleared: number }>('/api/intercept/client-prompt', { method: 'DELETE' }),
     onSuccess: async () => {
       await client.invalidateQueries({ queryKey: interceptKey })
     },

@@ -25,6 +25,9 @@ import { fill, useI18n, useMessages } from '@/lib/i18n'
 
 type Tier = SettingsForm['SYSTEM_PROMPT']
 
+// Placement 是客户端系统提示的位置
+type Placement = SettingsForm['CLIENT_SYSTEM_PROMPT']
+
 // Templates 对应 internal/prompt 的 Custom：一档的 system 模板与 user 模板
 interface Templates {
   system: string
@@ -47,9 +50,9 @@ interface Insert {
   text: string
 }
 
-// usePreview 以示例数据渲染档位的原文，自定义档用传入的两个模板，enabled 为假时不发出请求
-function usePreview(tier: Tier, custom: Templates, enabled = true) {
-  const body = tier === 'custom' ? { tier, ...custom } : { tier }
+// usePreview 以示例数据渲染档位的原文，客户端系统提示按 placement 摆放，自定义档用传入的两个模板，enabled 为假时不发出请求
+function usePreview(tier: Tier, custom: Templates, placement: Placement, enabled = true) {
+  const body = tier === 'custom' ? { tier, placement, ...custom } : { tier, placement }
   return useQuery({
     queryKey: ['prompt-preview', body],
     queryFn: () => api<Preview>('/api/prompt/preview', { method: 'POST', json: body }),
@@ -130,13 +133,21 @@ export function PromptTierField({
 }
 
 // PromptPreviewDialog 是查看各档位原文的对话框，打开时显示 tier，自定义档按表单中尚未保存的模板渲染
-export function PromptPreviewDialog({ tier, custom }: { tier: Tier; custom: Templates }) {
+export function PromptPreviewDialog({
+  tier,
+  custom,
+  placement,
+}: {
+  tier: Tier
+  custom: Templates
+  placement: Placement
+}) {
   const m = useMessages('settings')
   const app = useMessages('app')
   const { locale } = useI18n()
   const [shown, setShown] = useState<Tier>(tier)
   const [open, setOpen] = useState(false)
-  const preview = usePreview(shown, custom, open)
+  const preview = usePreview(shown, custom, placement, open)
   return (
     <Dialog
       open={open}
@@ -673,6 +684,7 @@ function TemplateEditor({
 export function PromptTemplateFields({
   system,
   user,
+  placement,
   systemLocked,
   userLocked,
   onSystemChange,
@@ -680,6 +692,7 @@ export function PromptTemplateFields({
 }: {
   system: string
   user: string
+  placement: Placement
   systemLocked: boolean
   userLocked: boolean
   onSystemChange: (value: string) => void
@@ -689,7 +702,11 @@ export function PromptTemplateFields({
   const app = useMessages('app')
   const { locale } = useI18n()
   const templates = usePromptTemplates()
-  const preview = usePreview('custom', { system: useSettled(system), user: useSettled(user) })
+  const preview = usePreview(
+    'custom',
+    { system: useSettled(system), user: useSettled(user) },
+    placement,
+  )
   if (templates.isPending) return <Loading label={app.loading} />
   if (templates.isError) {
     return (

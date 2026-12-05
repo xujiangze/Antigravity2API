@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Mag1cFall/Antigravity2API/internal/intercept"
 	"github.com/Mag1cFall/Antigravity2API/internal/prompt"
 )
 
@@ -103,25 +104,27 @@ func TestLoadDefaultsAndEnvOverride(t *testing.T) {
 // TestValidateRejects 验证各类无效配置被拒绝
 func TestValidateRejects(t *testing.T) {
 	cases := map[string]func(*Config){
-		"监听地址无端口":    func(c *Config) { c.Listen = "127.0.0.1" },
-		"代理协议无效":     func(c *Config) { c.Proxy = "ftp://127.0.0.1:21" },
-		"未知系统提示档位":   func(c *Config) { c.SystemPrompt = "none" },
-		"自定义档模板字段无效": func(c *Config) { c.SystemPromptTemplate = "{{.Tools}}" },
-		"自定义档模板语法无效": func(c *Config) { c.SystemPromptUserTemplate = "{{if .First}}" },
-		"额度刷新间隔过短":   func(c *Config) { c.QuotaRefreshInterval = 30 * time.Second },
-		"并发为零":       func(c *Config) { c.AccountConcurrency = 0 },
-		"未知日志级别":     func(c *Config) { c.LogLevel = "trace" },
-		"日志总量过小":     func(c *Config) { c.LogMaxTotalMB = 10 },
-		"未知调度策略":     func(c *Config) { c.RoutingStrategy = "random" },
-		"超时为零":       func(c *Config) { c.RequestTimeout = 0 },
-		"未知日志格式":     func(c *Config) { c.LogFormat = "xml" },
-		"开启登录缺密码":    func(c *Config) { c.AdminAuthEnabled = true },
-		"记住登录时长为负":   func(c *Config) { c.AdminRememberTimeout = -time.Hour },
-		"记住登录时长超上限":  func(c *Config) { c.AdminRememberTimeout = MaxAdminRememberTimeout + time.Hour },
-		"相似度阈值非法":    func(c *Config) { c.InterceptSimilarity = 75 },
-		"违规上限为零":     func(c *Config) { c.InterceptStrikeLimit = 0 },
-		"违规窗口过短":     func(c *Config) { c.InterceptStrikeWindow = 30 * time.Second },
-		"硬规则正则无效":    func(c *Config) { c.InterceptHardRules = "/[invalid/" },
+		"监听地址无端口":     func(c *Config) { c.Listen = "127.0.0.1" },
+		"代理协议无效":      func(c *Config) { c.Proxy = "ftp://127.0.0.1:21" },
+		"未知系统提示档位":    func(c *Config) { c.SystemPrompt = "none" },
+		"客户端系统提示位置未知": func(c *Config) { c.ClientSystemPrompt = "side" },
+		"客户端识别模式未知":   func(c *Config) { c.InterceptClientPrompt = "maybe" },
+		"自定义档模板字段无效":  func(c *Config) { c.SystemPromptTemplate = "{{.Tools}}" },
+		"自定义档模板语法无效":  func(c *Config) { c.SystemPromptUserTemplate = "{{if .First}}" },
+		"额度刷新间隔过短":    func(c *Config) { c.QuotaRefreshInterval = 30 * time.Second },
+		"并发为零":        func(c *Config) { c.AccountConcurrency = 0 },
+		"未知日志级别":      func(c *Config) { c.LogLevel = "trace" },
+		"日志总量过小":      func(c *Config) { c.LogMaxTotalMB = 10 },
+		"未知调度策略":      func(c *Config) { c.RoutingStrategy = "random" },
+		"超时为零":        func(c *Config) { c.RequestTimeout = 0 },
+		"未知日志格式":      func(c *Config) { c.LogFormat = "xml" },
+		"开启登录缺密码":     func(c *Config) { c.AdminAuthEnabled = true },
+		"记住登录时长为负":    func(c *Config) { c.AdminRememberTimeout = -time.Hour },
+		"记住登录时长超上限":   func(c *Config) { c.AdminRememberTimeout = MaxAdminRememberTimeout + time.Hour },
+		"相似度阈值非法":     func(c *Config) { c.InterceptSimilarity = 75 },
+		"违规上限为零":      func(c *Config) { c.InterceptStrikeLimit = 0 },
+		"违规窗口过短":      func(c *Config) { c.InterceptStrikeWindow = 30 * time.Second },
+		"硬规则正则无效":     func(c *Config) { c.InterceptHardRules = "/[invalid/" },
 	}
 	for name, mutate := range cases {
 		cfg := Default()
@@ -291,6 +294,39 @@ func TestRejectedRulesDefaultAndClear(t *testing.T) {
 	}
 	if loaded.RejectedRules != "" || len(loaded.Invalid) != 0 {
 		t.Fatalf("读回自定义规则 = %q, invalid = %+v", loaded.RejectedRules, loaded.Invalid)
+	}
+}
+
+// TestClientPromptDefaultsAndRoundTrip 验证客户端系统提示位置默认 user、客户端识别默认 enforce，默认值不写入 .env，改成其他取值后保存再读回不变，并进入风控策略
+func TestClientPromptDefaultsAndRoundTrip(t *testing.T) {
+	isolateEnv(t)
+	path := filepath.Join(t.TempDir(), ".env")
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.ClientSystemPrompt != "user" || cfg.InterceptClientPrompt != intercept.ClientPromptEnforce || cfg.InterceptPolicy().ClientPrompt != intercept.ClientPromptEnforce {
+		t.Fatalf("默认位置 = %q，默认模式 = %q", cfg.ClientSystemPrompt, cfg.InterceptClientPrompt)
+	}
+	if err := cfg.Save(path); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(path); err != nil || strings.Contains(string(data), "CLIENT_SYSTEM_PROMPT") || strings.Contains(string(data), "INTERCEPT_CLIENT_PROMPT") {
+		t.Fatalf("默认值被写入 .env: %q, %v", data, err)
+	}
+	cfg.ClientSystemPrompt, cfg.InterceptClientPrompt = "system", intercept.ClientPromptObserve
+	if err := cfg.Save(path); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.ClientSystemPrompt != "system" || loaded.InterceptClientPrompt != intercept.ClientPromptObserve || loaded.InterceptPolicy().ClientPrompt != intercept.ClientPromptObserve || len(loaded.Invalid) != 0 {
+		t.Fatalf("读回位置 = %q，模式 = %q，invalid = %+v", loaded.ClientSystemPrompt, loaded.InterceptClientPrompt, loaded.Invalid)
+	}
+	if err := cfg.Set(map[string]string{"CLIENT_SYSTEM_PROMPT": " user ", "INTERCEPT_CLIENT_PROMPT": "enforce"}); err != nil || cfg.ClientSystemPrompt != "user" || cfg.InterceptClientPrompt != intercept.ClientPromptEnforce {
+		t.Fatalf("Set 后位置 = %q，模式 = %q，err = %v", cfg.ClientSystemPrompt, cfg.InterceptClientPrompt, err)
 	}
 }
 

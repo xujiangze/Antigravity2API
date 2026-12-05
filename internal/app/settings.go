@@ -32,6 +32,17 @@ func (s *server) getSettings(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, s.settings(saved))
 }
 
+// settingsError 是保存配置失败的原因与对应的 HTTP 状态、错误码
+type settingsError struct {
+	status  int
+	code    string
+	message string
+}
+
+func (e *settingsError) Error() string {
+	return e.message
+}
+
 // updateSettings 按 .env 的解析与校验规则合并提交的配置项，进程环境变量决定的项不变，只把非默认项原子写回 .env；除监听地址与目录外的项替换运行配置，命令行覆盖的代理保持，下一次请求生效
 func (s *server) updateSettings(w http.ResponseWriter, r *http.Request) {
 	var input struct {
@@ -41,32 +52,40 @@ func (s *server) updateSettings(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
 		return
 	}
+	cfg, err := s.saveConfig(r, func(cfg *config.Config) error {
+		for _, key := range cfg.Environment {
+			delete(input.Values, key)
+		}
+		return cfg.Set(input.Values)
+	})
+	if err != nil {
+		writeError(w, err.status, err.code, err.message)
+		return
+	}
+	writeJSON(w, http.StatusOK, s.settings(cfg))
+}
+
+// saveConfig 读入 .env，经 mutate 修改后校验并原子写回，再把重新读入的配置换成运行配置并通知各组件；除监听地址与目录外的项替换运行配置，命令行覆盖的代理保持，下一次请求生效
+// 返回重新读入的配置；保存过程中的错误带 HTTP 状态
+func (s *server) saveConfig(r *http.Request, mutate func(*config.Config) error) (config.Config, *settingsError) {
 	s.settingsMu.Lock()
 	defer s.settingsMu.Unlock()
 	cfg, err := config.Load(config.File)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "settings_unreadable", err.Error())
-		return
+		return config.Config{}, &settingsError{http.StatusInternalServerError, "settings_unreadable", err.Error()}
 	}
 	saved := cfg
-	for _, key := range cfg.Environment {
-		delete(input.Values, key)
-	}
-	if err := cfg.Set(input.Values); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_settings", err.Error())
-		return
+	if err := mutate(&cfg); err != nil {
+		return config.Config{}, &settingsError{http.StatusBadRequest, "invalid_settings", err.Error()}
 	}
 	if err := cfg.Validate(); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_settings", err.Error())
-		return
+		return config.Config{}, &settingsError{http.StatusBadRequest, "invalid_settings", err.Error()}
 	}
 	if err := cfg.Save(config.File); err != nil {
-		writeError(w, http.StatusInternalServerError, "settings_save_failed", err.Error())
-		return
+		return config.Config{}, &settingsError{http.StatusInternalServerError, "settings_save_failed", err.Error()}
 	}
 	if cfg, err = config.Load(config.File); err != nil {
-		writeError(w, http.StatusInternalServerError, "settings_unreadable", err.Error())
-		return
+		return config.Config{}, &settingsError{http.StatusInternalServerError, "settings_unreadable", err.Error()}
 	}
 	running := cfg
 	s.deps.Overrides.Apply(&running)
@@ -75,19 +94,17 @@ func (s *server) updateSettings(w http.ResponseWriter, r *http.Request) {
 	s.deps.Logger.SetLevel(running.LogLevel)
 	s.deps.Logger.SetFormat(running.LogFormat)
 	if err := s.deps.Logger.SetFile(running.LogFile, running.LogMaxTotalMB); err != nil {
-		writeError(w, http.StatusInternalServerError, "settings_apply_failed", err.Error())
-		return
+		return config.Config{}, &settingsError{http.StatusInternalServerError, "settings_apply_failed", err.Error()}
 	}
 	s.ledger.SetBodyCapture(running.RequestLogBodies)
 	s.auth.update(running)
 	s.deps.Service.SetProxies(running.Proxies())
 	s.rejected.apply()
 	if err := s.deps.Intercept.Configure(running.InterceptPolicy()); err != nil {
-		writeError(w, http.StatusInternalServerError, "settings_apply_failed", err.Error())
-		return
+		return config.Config{}, &settingsError{http.StatusInternalServerError, "settings_apply_failed", err.Error()}
 	}
 	slog.InfoContext(r.Context(), "服务配置已保存 | 变更="+strings.Join(saved.Changed(cfg), ","), "source", "service")
-	writeJSON(w, http.StatusOK, s.settings(cfg))
+	return cfg, nil
 }
 
 // settings 投影保存的配置，并列出叠加命令行覆盖后与启动值不同的监听地址与目录

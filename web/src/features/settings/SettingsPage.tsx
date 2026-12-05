@@ -26,6 +26,7 @@ import { Input, PasswordInput, Textarea } from '@/components/ui/input'
 import { NumberInput } from '@/components/ui/number-input'
 import { PageHeader } from '@/components/ui/page'
 import { RadioGroup } from '@/components/ui/radio-group'
+import { Segmented } from '@/components/ui/segmented'
 import { Select } from '@/components/ui/select'
 import { ErrorState, Loading } from '@/components/ui/states'
 import { Switch } from '@/components/ui/switch'
@@ -90,6 +91,7 @@ const fieldSection: Record<keyof SettingsForm, Section> = {
   SYSTEM_PROMPT: 'prompt',
   SYSTEM_PROMPT_TEMPLATE: 'prompt',
   SYSTEM_PROMPT_USER_TEMPLATE: 'prompt',
+  CLIENT_SYSTEM_PROMPT: 'prompt',
   REJECTED_RULES: 'prompt',
   ACCOUNT_CONCURRENCY: 'scheduling',
   ROUTING_STRATEGY: 'scheduling',
@@ -371,19 +373,28 @@ function SettingsEditor({
   })
   const errors = form.formState.errors
   const dirty = Object.keys(form.formState.dirtyFields).length
-  const [tier, systemTemplate, userTemplate, mediaOutput, logFile, adminAuth, refreshInterval] =
-    useWatch({
-      control: form.control,
-      name: [
-        'SYSTEM_PROMPT',
-        'SYSTEM_PROMPT_TEMPLATE',
-        'SYSTEM_PROMPT_USER_TEMPLATE',
-        'MEDIA_OUTPUT',
-        'LOG_FILE',
-        'ADMIN_AUTH_ENABLED',
-        'QUOTA_REFRESH_INTERVAL',
-      ],
-    })
+  const [
+    tier,
+    systemTemplate,
+    userTemplate,
+    clientPlacement,
+    mediaOutput,
+    logFile,
+    adminAuth,
+    refreshInterval,
+  ] = useWatch({
+    control: form.control,
+    name: [
+      'SYSTEM_PROMPT',
+      'SYSTEM_PROMPT_TEMPLATE',
+      'SYSTEM_PROMPT_USER_TEMPLATE',
+      'CLIENT_SYSTEM_PROMPT',
+      'MEDIA_OUTPUT',
+      'LOG_FILE',
+      'ADMIN_AUTH_ENABLED',
+      'QUOTA_REFRESH_INTERVAL',
+    ],
+  })
   const [remoteShown, setRemoteShown] = useState(false)
   const save = useSaveSettings()
   const invalidSections = new Set(
@@ -710,13 +721,40 @@ function SettingsEditor({
           <PromptPreviewDialog
             tier={tier}
             custom={{ system: systemTemplate, user: userTemplate }}
+            placement={clientPlacement}
           />
         </div>
+        {lock(
+          'CLIENT_SYSTEM_PROMPT',
+          <FormRow
+            id="CLIENT_SYSTEM_PROMPT"
+            label={m.clientPlacement}
+            hint={m.clientPlacementHint}
+            tag={restartTag('CLIENT_SYSTEM_PROMPT')}
+          >
+            <Controller
+              control={form.control}
+              name="CLIENT_SYSTEM_PROMPT"
+              render={({ field }) => (
+                <Segmented
+                  label={m.clientPlacement}
+                  value={field.value}
+                  onValueChange={field.onChange}
+                  options={[
+                    { value: 'system', label: m.clientPlacementSystem },
+                    { value: 'user', label: m.clientPlacementUser },
+                  ]}
+                />
+              )}
+            />
+          </FormRow>,
+        )}
         {tier === 'custom' && (
           <div className="border-t border-border py-4">
             <PromptTemplateFields
               system={systemTemplate}
               user={userTemplate}
+              placement={clientPlacement}
               systemLocked={environment.has('SYSTEM_PROMPT_TEMPLATE')}
               userLocked={environment.has('SYSTEM_PROMPT_USER_TEMPLATE')}
               onSystemChange={(value) => {

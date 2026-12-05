@@ -49,6 +49,7 @@ function GateCell({
       aria-selected={selected}
       aria-controls="intercept-panel"
       tabIndex={selected ? 0 : -1}
+      title={name}
       onKeyDown={(event) => {
         const delta = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0
         if (!delta) return
@@ -64,7 +65,7 @@ function GateCell({
         onView(view)
       }}
       className={twMerge(
-        'group min-h-28 relative flex cursor-pointer flex-col gap-2 bg-surface px-4 pt-3 pb-4 text-left transition-colors outline-none hover:bg-hover focus-visible:z-20 focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-inset',
+        'group min-h-28 relative flex cursor-pointer flex-col gap-2 bg-surface px-4 pt-3 pb-4 text-left transition-colors outline-none hover:bg-hover focus-visible:z-20 focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-inset lg:px-3',
         selected && 'bg-primary-soft shadow-[inset_0_-2px_0_var(--color-primary)]',
       )}
     >
@@ -76,12 +77,13 @@ function GateCell({
           <ChevronRight size={14} aria-hidden />
         </span>
       )}
-      <span className="flex items-center justify-between gap-2">
+      <span className="gap-1.5 flex items-center justify-between">
         <span className="flex min-w-0 items-center gap-1 text-sm font-medium text-foreground">
           {step !== undefined && (
             <span className="font-mono text-xs text-foreground-muted tabular-nums">{step}</span>
           )}
-          <span className="truncate">{name}</span>
+          {/* 8 列时每列很窄：桌面宽度下名称缩一号，放不下时省略，完整名称看 title */}
+          <span className="truncate lg:text-xs 2xl:text-sm">{name}</span>
         </span>
         {state && (
           <Badge tone={state === 'on' ? 'success' : state === 'shadow' ? 'warning' : 'neutral'}>
@@ -104,7 +106,7 @@ function GateCell({
   )
 }
 
-// GateRail 是 7 列横向漏斗条：入站总量 → 1 设备封禁 → 2 蒸馏检测 → 3 成人内容检测 → 4 硬正则 → 5 拒答缓存 → 放行出站
+// GateRail 是 8 列横向漏斗条：入站总量 → 1 设备封禁 → 2 蒸馏检测 → 3 成人内容检测 → 4 硬正则 → 5 拒答缓存 → 6 客户端识别 → 放行出站
 export function GateRail({
   stats,
   states,
@@ -125,6 +127,7 @@ export function GateRail({
     nsfw: m.gateNsfw,
     'hard-regex': m.gateHardRegex,
     refusal: m.gateRefusal,
+    'client-prompt': m.gateClientPrompt,
   }
 
   const blocks = stats?.blocks ?? []
@@ -138,7 +141,7 @@ export function GateRail({
     <div
       role="tablist"
       aria-label={m.railLabel}
-      className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-card-border bg-border shadow-card sm:grid-cols-3 lg:grid-cols-7"
+      className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-card-border bg-border shadow-card sm:grid-cols-4 lg:grid-cols-8"
     >
       <GateCell
         view="all"

@@ -40,6 +40,7 @@ export function TestInterceptDialog({
     nsfw: m.gateNsfw,
     'hard-regex': m.gateHardRegex,
     refusal: m.gateRefusal,
+    'client-prompt': m.gateClientPrompt,
   }
 
   const handleRun = () => {
