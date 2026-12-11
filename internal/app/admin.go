@@ -85,6 +85,7 @@ func (s *server) admin() http.Handler {
 	mux.HandleFunc("POST /api/prompt/preview", s.previewPrompt)
 	mux.HandleFunc("GET /api/intercept", s.getInterceptOverview)
 	mux.HandleFunc("GET /api/intercept/stats", s.getInterceptStats)
+	mux.HandleFunc("GET /api/intercept/latency", s.getInterceptLatency)
 	mux.HandleFunc("GET /api/intercept/feed", s.getInterceptFeed)
 	mux.HandleFunc("GET /api/intercept/distill", s.getInterceptDistill)
 	mux.HandleFunc("PUT /api/intercept/distill", s.updateInterceptDistill)

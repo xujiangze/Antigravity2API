@@ -17,7 +17,22 @@ interface Attempt {
   superseded?: boolean
 }
 
-// RequestRecord 对应 internal/requestdb 的 Row，cost_usd 为按官方单价估算的美元费用，模型没有单价时为 null
+// CheckTiming 对应 internal/requestdb 的 CheckTiming：出站前本地检查各阶段的耗时（微秒）；scan 删拒绝句，prepare 文本预处理，
+// wait 等待风控引擎锁，其余五项依次是蒸馏检测、成人内容检测、硬正则、拒答缓存与客户端识别，total 为总耗时
+export interface CheckTiming {
+  scan?: number
+  prepare?: number
+  wait?: number
+  distill?: number
+  nsfw?: number
+  hard?: number
+  refusal?: number
+  client?: number
+  total: number
+}
+
+// RequestRecord 对应 internal/requestdb 的 Row，cost_usd 为按官方单价估算的美元费用，模型没有单价时为 null；
+// check_timing 在升级前的记录与未经检查的请求上没有
 export interface RequestRecord {
   id: string
   time: string
@@ -56,6 +71,7 @@ export interface RequestRecord {
   error: string
   attempts: Attempt[] | null
   intercept?: string
+  check_timing?: CheckTiming
 }
 
 // RequestPage 对应 GET /api/usage/records 的一页请求记录

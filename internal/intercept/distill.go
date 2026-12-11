@@ -93,9 +93,10 @@ type DistillHit struct {
 }
 
 type compiledDistillRule struct {
-	scope   string
-	source  string
-	pattern *regexp.Regexp
+	scope     string
+	source    string
+	pattern   *regexp.Regexp
+	prefilter prefilter
 }
 
 type compiledDistill struct {
@@ -107,6 +108,7 @@ type compiledDistill struct {
 	fingerprints []needleEntry
 	rules        []compiledDistillRule
 	contest      *regexp.Regexp
+	contestGate  prefilter
 }
 
 type needleEntry struct {
@@ -314,6 +316,7 @@ func ValidateAndNormalizeDistill(cfg DistillConfig) (*compiledDistill, error) {
 	}
 	contestSrc := strings.TrimSpace(cfg.Structure.ContestPattern)
 	var contestRe *regexp.Regexp
+	var contestGate prefilter
 	if contestSrc != "" {
 		if len([]rune(contestSrc)) > maxPatternRunes {
 			return nil, fmt.Errorf("赛题结构正则不能超过 %d 字符", maxPatternRunes)
@@ -322,6 +325,7 @@ func ValidateAndNormalizeDistill(cfg DistillConfig) (*compiledDistill, error) {
 		if err != nil {
 			return nil, fmt.Errorf("赛题结构正则无效: %w", err)
 		}
+		contestGate = newPrefilter(contestSrc)
 	}
 
 	hardNeedles, err := normalizeStringList(cfg.HardNeedles, maxDistillNeedles, "收割包装")
@@ -380,9 +384,10 @@ func ValidateAndNormalizeDistill(cfg DistillConfig) (*compiledDistill, error) {
 			Fingerprints: fingerprints,
 			Rules:        storedRules,
 		},
-		effective:  effective,
-		customized: customized,
-		contest:    contestRe,
+		effective:   effective,
+		customized:  customized,
+		contest:     contestRe,
+		contestGate: contestGate,
 	}
 
 	for _, item := range hardNeedles {
@@ -405,9 +410,10 @@ func ValidateAndNormalizeDistill(cfg DistillConfig) (*compiledDistill, error) {
 			return nil, err
 		}
 		compiled.rules = append(compiled.rules, compiledDistillRule{
-			scope:   rule.Scope,
-			source:  rule.Pattern,
-			pattern: re,
+			scope:     rule.Scope,
+			source:    rule.Pattern,
+			pattern:   re,
+			prefilter: newPrefilter(rule.Pattern),
 		})
 	}
 	return compiled, nil
@@ -497,17 +503,18 @@ func (c *compiledDistill) Match(prompt PreparedPrompt, input CheckInput) *Distil
 		}
 	}
 
-	// 2. 高确定性层：蒸馏正则（带否定词保护，按作用域扫描）
+	// 2. 高确定性层：蒸馏正则（带否定词保护，按作用域扫描；必要的字面量都不出现的文本不运行正则）
+	user, system := targetOf(userText), targetOf(sysText)
 	for _, rule := range c.rules {
-		for _, target := range targetsForScope(rule.scope, userText, sysText) {
-			if target == "" {
+		for _, target := range targetsForScope(rule.scope, user, system) {
+			if target.text == "" || !rule.prefilter.mayMatch(target.search) {
 				continue
 			}
-			for _, loc := range rule.pattern.FindAllStringIndex(target, -1) {
-				if isNegated(target, loc[0]) {
+			for _, loc := range rule.pattern.FindAllStringIndex(target.text, -1) {
+				if isNegated(target.text, loc[0]) {
 					continue
 				}
-				ev := trimEvidence(target[loc[0]:loc[1]])
+				ev := trimEvidence(target.text[loc[0]:loc[1]])
 				return &DistillHit{
 					Layer:    "regex",
 					Tier:     "high",
@@ -588,7 +595,7 @@ func (c *compiledDistill) matchStructure(joined string, prompt PreparedPrompt, i
 	if !wantsHighThinking(input, minTok) {
 		return false
 	}
-	return c.contest.MatchString(joined)
+	return c.contestGate.mayMatch(newSearch(joined)) && c.contest.MatchString(joined)
 }
 
 func wantsHighThinking(input CheckInput, minBudget int64) bool {
@@ -606,17 +613,6 @@ func wantsHighThinking(input CheckInput, minBudget int64) bool {
 		}
 	}
 	return false
-}
-
-func targetsForScope(scope, userText, sysText string) []string {
-	switch scope {
-	case ScopeUser:
-		return []string{userText}
-	case ScopeSystem:
-		return []string{sysText}
-	default:
-		return []string{userText, sysText}
-	}
 }
 
 func joinNonEmpty(parts ...string) string {

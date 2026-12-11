@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import { invalidate, settingsDependents } from '@/app/sync'
 import type {
+  CheckLatency,
   DeviceBan,
   DevicesResponse,
   DistillConfig,
@@ -36,6 +37,14 @@ export function useInterceptStats(range: InterceptRange) {
   return useQuery({
     queryKey: [...interceptKey, 'stats', range],
     queryFn: () => api<InterceptStats>('/api/intercept/stats?range=' + encodeURIComponent(range)),
+  })
+}
+
+// useInterceptLatency 读取一段时间内出站前本地检查的耗时走势与各阶段平均耗时
+export function useInterceptLatency(range: InterceptRange) {
+  return useQuery({
+    queryKey: [...interceptKey, 'latency', range],
+    queryFn: () => api<CheckLatency>('/api/intercept/latency?range=' + encodeURIComponent(range)),
   })
 }
 

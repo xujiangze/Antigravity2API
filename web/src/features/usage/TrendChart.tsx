@@ -9,7 +9,7 @@ import {
 
 import type { CustomRange } from '@/features/requests/RangePicker'
 import type { UsageReport } from '@/features/usage/types'
-import { dateFormat, formatCompact, formatCost, formatNumber } from '@/lib/format'
+import { dateFormat, formatCompact, formatCost, formatNumber, niceCeil } from '@/lib/format'
 import { fill, useI18n, useMessages } from '@/lib/i18n'
 
 // barWidth 是每根柱子连同间隔的最小宽度
@@ -43,13 +43,6 @@ function useWidth(ref: RefObject<HTMLElement | null>) {
     }
   }, [ref])
   return width
-}
-
-// niceCeil 返回不小于 value 的 1、2、2.5、5 乘 10 的整数次幂，作为纵轴上限
-function niceCeil(value: number) {
-  if (value <= 1) return 1
-  const power = 10 ** Math.floor(Math.log10(value))
-  return ([1, 2, 2.5, 5, 10].find((step) => value <= step * power) ?? 10) * power
 }
 
 // mergeBars 把逐桶用量合并成柱子，宽度放不下每桶一根时把相邻的 per 个桶合为一根；柱子止于下一个桶的起点，首尾限制在报告的查询范围内

@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -46,13 +47,15 @@ var (
 	base64TokenPattern = regexp.MustCompile(`[A-Za-z0-9+/_-]{24,}={0,2}`)
 )
 
-// PrepareOptions 控制蒸馏检测与硬正则共用的扫描文本预处理开关
+// PrepareOptions 控制扫描文本的预处理开关：去提醒与展开 Base64 为各关共用，NSFWTurns 只影响成人内容检测
 type PrepareOptions struct {
 	StripReminders bool
 	ExpandBase64   bool
+	// NSFWTurns 大于 0 时成人内容检测只拿最早的 N 轮与最近的 N 轮 user 消息
+	NSFWTurns int
 }
 
-// DefaultPrepareOptions 返回默认全开的扫描文本预处理开关
+// DefaultPrepareOptions 返回默认全开的扫描文本预处理开关，成人内容检测扫描全部 user 轮
 func DefaultPrepareOptions() PrepareOptions {
 	return PrepareOptions{
 		StripReminders: true,
@@ -72,6 +75,8 @@ type PreparedPrompt struct {
 	// SystemScan 与 UserScan 是按当前预处理开关生成、供硬正则与蒸馏检测扫描的文本
 	SystemScan string
 	UserScan   string
+	// NSFWUserScan 是供成人内容检测扫描的 user 轮文本：不限范围时同 UserScan，否则只有最早与最近各 NSFWTurns 轮
+	NSFWUserScan string
 	// LatestUserScan 是最新一条非工具回传用户轮的扫描文本，供蒸馏检测聚焦当前提问
 	LatestUserScan string
 	// PrefillScan 是最后一条消息为 assistant 预填时的扫描文本，供成人内容检测防范续写诱导
@@ -110,6 +115,7 @@ func PreparePromptWithOptions(sanitizedSystem string, sanitizedContents []antigr
 	var rawTurns []string
 	var normTurns []string
 	var scanTurns []string
+	var nsfwScanTurns []string
 	var latestScan string
 	userTurnCount := 0
 	seen := make(map[string]bool)
@@ -139,6 +145,7 @@ func PreparePromptWithOptions(sanitizedSystem string, sanitizedContents []antigr
 		if opts.StripReminders {
 			scanTurn = CleanSegment(joined)
 		}
+		nsfwScanTurns = append(nsfwScanTurns, scanTurn)
 		if scanTurn != "" {
 			latestScan = scanTurn
 			scanKey := NormalizeText(scanTurn)
@@ -163,6 +170,7 @@ func PreparePromptWithOptions(sanitizedSystem string, sanitizedContents []antigr
 			suffixScan = CleanSegment(suffixScan)
 		}
 		if suffixScan != "" {
+			nsfwScanTurns = append(nsfwScanTurns, suffixScan)
 			if latestScan == "" {
 				latestScan = suffixScan
 			} else {
@@ -194,9 +202,25 @@ func PreparePromptWithOptions(sanitizedSystem string, sanitizedContents []antigr
 		sysScanBase = sysClean
 	}
 	userScanBase := strings.Join(scanTurns, "\n")
+	nsfwUserScan := userScanBase
+	if turns := opts.NSFWTurns; turns > 0 && len(nsfwScanTurns) > 2*turns {
+		selected := slices.Concat(nsfwScanTurns[:turns], nsfwScanTurns[len(nsfwScanTurns)-turns:])
+		seenNSFW := make(map[string]bool, len(selected))
+		uniqueNSFW := make([]string, 0, len(selected))
+		for _, turn := range selected {
+			key := NormalizeText(turn)
+			if key == "" || seenNSFW[key] {
+				continue
+			}
+			seenNSFW[key] = true
+			uniqueNSFW = append(uniqueNSFW, turn)
+		}
+		nsfwUserScan = strings.Join(uniqueNSFW, "\n")
+	}
 	if opts.ExpandBase64 {
 		sysScanBase = appendExpandedBase64(sysScanBase)
 		userScanBase = appendExpandedBase64(userScanBase)
+		nsfwUserScan = appendExpandedBase64(nsfwUserScan)
 		latestScan = appendExpandedBase64(latestScan)
 	}
 
@@ -228,6 +252,7 @@ func PreparePromptWithOptions(sanitizedSystem string, sanitizedContents []antigr
 	out.UserNorm = userNorm
 	out.SystemScan = sysScanBase
 	out.UserScan = userScanBase
+	out.NSFWUserScan = nsfwUserScan
 	out.LatestUserScan = latestScan
 	out.PrefillScan = prefillScan
 	out.PrefillNorm = prefillNorm
@@ -455,7 +480,7 @@ func appendExpandedBase64(text string) string {
 	if len(text) < 24 {
 		return text
 	}
-	matches := base64TokenPattern.FindAllString(text, maxBase64Candidates)
+	matches := findBase64Tokens(text, maxBase64Candidates)
 	if len(matches) == 0 {
 		return text
 	}
@@ -473,6 +498,55 @@ func appendExpandedBase64(text string) string {
 		return text
 	}
 	return text + "\n" + strings.Join(decodedParts, "\n")
+}
+
+// base64RunMin 是 Base64 串正则要求的连续 Base64 字符数下限
+const base64RunMin = 24
+
+// base64Alphabet 标记 Base64 串正则的字符类 [A-Za-z0-9+/_-]
+var base64Alphabet = func() [256]bool {
+	var table [256]bool
+	for _, char := range "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/_-" {
+		table[char] = true
+	}
+	return table
+}()
+
+// findBase64Tokens 返回 base64TokenPattern 在 text 中的命中，limit 的含义同 FindAllString 的 n
+// 一段命中必然是至少 base64RunMin 个连续 Base64 字符的极大串再加其后至多两个等号，
+// 所以先用字节扫描找出这样的串，再只在串上运行正则：普通正文里没有这样的串，正则一次也不运行
+func findBase64Tokens(text string, limit int) []string {
+	if limit == 0 {
+		return nil
+	}
+	if limit < 0 {
+		limit = len(text) + 1
+	}
+	var tokens []string
+	for index := 0; index < len(text); {
+		// 跳到下一段 Base64 字符
+		for index < len(text) && !base64Alphabet[text[index]] {
+			index++
+		}
+		start := index
+		for index < len(text) && base64Alphabet[text[index]] {
+			index++
+		}
+		if index-start < base64RunMin {
+			continue
+		}
+		end := index
+		for end < len(text) && end-index < 2 && text[end] == '=' {
+			end++
+		}
+		if token := base64TokenPattern.FindString(text[start:end]); token != "" {
+			tokens = append(tokens, token)
+			if len(tokens) >= limit {
+				break
+			}
+		}
+	}
+	return tokens
 }
 
 func tryDecodeReadableBase64(token string) string {

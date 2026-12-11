@@ -88,6 +88,60 @@ export interface InterceptStats {
   passes: InterceptPassRow[]
 }
 
+// CheckStageKey 是出站前本地检查的一个阶段，顺序即执行顺序：删拒绝句、文本预处理、等待风控引擎锁与第 2 至 6 关
+export type CheckStageKey =
+  'scan' | 'prepare' | 'wait' | 'distill' | 'nsfw' | 'hard' | 'refusal' | 'client'
+
+export const CHECK_STAGES: CheckStageKey[] = [
+  'scan',
+  'prepare',
+  'wait',
+  'distill',
+  'nsfw',
+  'hard',
+  'refusal',
+  'client',
+]
+
+// checkStageOf 把关卡标识对应到检查阶段，设备封禁只查内存表不计时
+export function checkStageOf(stage: StageId): CheckStageKey | null {
+  if (stage === 'device') return null
+  if (stage === 'hard-regex') return 'hard'
+  return stage === 'client-prompt' ? 'client' : stage
+}
+
+// CheckStageLatency 是本地检查一个阶段在一段时间内的平均与最大耗时（毫秒）
+export interface CheckStageLatency {
+  stage: CheckStageKey
+  avg_ms: number
+  max_ms: number
+}
+
+// CheckLatencyBucket 是一个时间段内各请求检查总耗时的分布（毫秒）与各阶段耗时
+export interface CheckLatencyBucket {
+  at: string
+  requests: number
+  avg_ms: number
+  p50_ms: number
+  p95_ms: number
+  max_ms: number
+  stages: CheckStageLatency[]
+}
+
+// CheckLatency 对应 GET /api/intercept/latency：一段时间内本地检查耗时的汇总，Buckets 首尾是有记录的时段
+export interface CheckLatency {
+  since: string
+  until: string
+  bucket_seconds: number
+  requests: number
+  avg_ms: number
+  p50_ms: number
+  p95_ms: number
+  max_ms: number
+  stages: CheckStageLatency[]
+  buckets: CheckLatencyBucket[]
+}
+
 // InterceptFeedResponse 对应 GET /api/intercept/feed
 export interface InterceptFeedResponse {
   rows: RequestRecord[]
@@ -188,6 +242,7 @@ export interface NSFWConfig {
   code_context_dampen: boolean
   tools_boost_percent: number
   negation_exempt: boolean
+  user_turns: number
   redlines?: NSFWRedlineRule[] | null
   keywords?: NSFWKeyword[] | null
   templates?: NSFWTemplate[] | null
@@ -209,6 +264,7 @@ export interface NSFWView {
   code_context_dampen: boolean
   tools_boost_percent: number
   negation_exempt: boolean
+  user_turns: number
   redlines: NSFWRedlineRule[]
   builtin_redlines: NSFWRedlineRule[]
   redlines_customized: boolean
@@ -303,6 +359,18 @@ export interface TestInterceptResult {
   keyword?: string
   rule?: string
   steps: TestGateStep[]
+  // timing 是文本预处理与各关卡的耗时（微秒）
+  timing: TestTiming
+}
+
+// TestTiming 是试跑检测的文本预处理与第 2 至 6 关的耗时（微秒），没有执行的关卡为 0
+export interface TestTiming {
+  prepare: number
+  distill: number
+  nsfw: number
+  hard: number
+  refusal: number
+  client: number
 }
 
 // RefusalTrack 是拒答缓存轨道

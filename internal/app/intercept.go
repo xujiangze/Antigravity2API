@@ -29,6 +29,17 @@ func (s *server) getInterceptStats(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, stats)
 }
 
+// getInterceptLatency 返回指定时间窗口（today / 7d / 30d）出站前本地检查的耗时走势与各阶段平均耗时
+func (s *server) getInterceptLatency(w http.ResponseWriter, r *http.Request) {
+	now := time.Now()
+	report, err := s.ledger.CheckLatency(r.Context(), interceptSince(r.URL.Query().Get("range"), now), now)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "intercept_latency_failed", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, report)
+}
+
 // getInterceptFeed 返回指定时间窗口与关卡的拦截流水或上游拒答漏拦列表
 func (s *server) getInterceptFeed(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()

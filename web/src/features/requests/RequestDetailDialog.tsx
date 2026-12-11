@@ -15,6 +15,7 @@ import { Table, Td, Th } from '@/components/ui/table'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Tooltip } from '@/components/ui/tooltip'
 import { useKeyName } from '@/features/connect/ApiKeys'
+import { checkStageLabel, checkStagesOf } from '@/features/intercept/latency'
 import { nameOf } from '@/features/quota/quota'
 import { protocolName } from '@/features/requests/filters'
 import { RequestStateBadge } from '@/features/requests/RequestStateBadge'
@@ -25,6 +26,7 @@ import {
   formatCost,
   formatDuration,
   formatFullDateTime,
+  formatLatency,
   formatNumber,
 } from '@/lib/format'
 import { fill, serverText, useI18n, useMessages } from '@/lib/i18n'
@@ -83,11 +85,14 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
 // DetailBody 是请求详情的全部内容
 function DetailBody({ detail }: { detail: RequestDetail }) {
   const m = useMessages('requests')
+  const mi = useMessages('intercept')
   const q = useMessages('quota')
   const s = useMessages('settings')
   const { locale } = useI18n()
   const keyName = useKeyName()
   const record = detail.record
+  // check 是出站前本地检查的耗时，升级前的记录没有
+  const check = record.check_timing
   const n = (value: number) => formatNumber(value, locale)
   const typeNames: Record<string, string> = {
     agent: m.typeAgent,
@@ -202,6 +207,13 @@ function DetailBody({ detail }: { detail: RequestDetail }) {
         <Row label={m.timing}>
           <DotList
             items={[
+              ...(check
+                ? [
+                    <Tooltip key="check" label={m.checkHint}>
+                      <span>{m.check + ' ' + formatLatency(check.total / 1000, locale)}</span>
+                    </Tooltip>,
+                  ]
+                : []),
               m.queue + ' ' + formatDuration(record.queue_ms, locale),
               m.firstEvent + ' ' + formatDuration(record.first_event_ms, locale),
               <Tooltip key="output" label={m.firstOutputHint}>
@@ -217,6 +229,16 @@ function DetailBody({ detail }: { detail: RequestDetail }) {
             ]}
           />
         </Row>
+        {check && (
+          <Row label={m.checkStages}>
+            <DotList
+              items={checkStagesOf(check).map(
+                ({ stage, us }) =>
+                  checkStageLabel(mi, stage) + ' ' + formatLatency(us / 1000, locale),
+              )}
+            />
+          </Row>
+        )}
         <Row label={m.tokenUsage}>
           <DotList
             items={[

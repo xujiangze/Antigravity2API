@@ -10,6 +10,7 @@ import { PageHeader } from '@/components/ui/page'
 import { Segmented } from '@/components/ui/segmented'
 import { Switch } from '@/components/ui/switch'
 import { toast } from '@/components/ui/toast'
+import { CheckLatencyCard } from '@/features/intercept/CheckLatencyCard'
 import { ClientPromptGateSettings } from '@/features/intercept/ClientPromptGateSettings'
 import { DeviceGateSettings } from '@/features/intercept/DeviceGateSettings'
 import { DistillSettings } from '@/features/intercept/DistillSettings'
@@ -306,6 +307,8 @@ export function InterceptPage() {
       {!globalEnabled && <Callout tone="warning">{m.globalDisabledNotice}</Callout>}
 
       <GateRail stats={stats.data} states={states} view={view} onView={go} />
+
+      <CheckLatencyCard range={range} stage={stage} />
 
       <div
         id="intercept-panel"

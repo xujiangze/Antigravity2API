@@ -510,7 +510,7 @@ func TestDeviceBanDisabledBypassAndClearDeviceBans(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open failed: %v", err)
 	}
-	now := time.Date(2026, 11, 29, 10, 0, 0, 0, time.UTC)
+	now := time.Now().UTC()
 	engine.now = func() time.Time { return now }
 
 	autoDev := ClientDevice{ID: "dev:auto-banned", Source: "explicit"}

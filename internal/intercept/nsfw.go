@@ -29,14 +29,21 @@ const (
 	defaultNSFWHighThreshold     = 8
 	defaultNSFWSimilarity        = 85
 	defaultNSFWToolsBoostPercent = 50
-	maxNSFWRedlines              = 200
-	maxNSFWKeywords              = 500
-	maxNSFWTemplates             = 200
-	maxNSFWExclusions            = 500
-	maxNSFWAllowlist             = 200
-	maxNSFWTemplateRunes         = 8000
-	maxNSFWKeywordWeight         = 10
-	maxNSFWToolsBoostPercent     = 200
+	// defaultNSFWUserTurns 是出厂默认的扫描范围：system 加最早、最近各 2 轮 user 消息
+	defaultNSFWUserTurns     = 2
+	maxNSFWRedlines          = 200
+	maxNSFWKeywords          = 500
+	maxNSFWTemplates         = 200
+	maxNSFWExclusions        = 500
+	maxNSFWAllowlist         = 200
+	maxNSFWTemplateRunes     = 8000
+	maxNSFWKeywordWeight     = 10
+	maxNSFWToolsBoostPercent = 200
+	// maxNSFWUserTurns 是成人内容检测可配置的最早、最近 user 轮数的上限
+	maxNSFWUserTurns = 50
+	// minLeetToken 与 maxLeetToken 是 nsfwLeetTokenRe 匹配的字符数范围
+	minLeetToken = 3
+	maxLeetToken = 24
 )
 
 // ShadowVerdict 表示风控关卡在观察模式下命中但放行时的审计记录
@@ -78,24 +85,26 @@ type NSFWTemplate struct {
 
 // NSFWConfig 是落盘到 nsfw-rules.json 的成人内容检测完整配置
 type NSFWConfig struct {
-	Enabled           bool               `json:"enabled"`
-	Shadow            bool               `json:"shadow"`
-	MediumThreshold   int                `json:"medium_threshold"`
-	HighThreshold     int                `json:"high_threshold"`
-	MediumAction      string             `json:"medium_action"`
-	HighAction        string             `json:"high_action"`
-	SimilarityEnabled bool               `json:"similarity_enabled"`
-	Similarity        int                `json:"similarity"`
-	AntiObfuscation   bool               `json:"anti_obfuscation"`
-	ScanPrefill       bool               `json:"scan_prefill"`
-	CodeContextDampen bool               `json:"code_context_dampen"`
-	ToolsBoostPercent int                `json:"tools_boost_percent"`
-	NegationExempt    bool               `json:"negation_exempt"`
-	Redlines          *[]NSFWRedlineRule `json:"redlines,omitempty"`
-	Keywords          *[]NSFWKeyword     `json:"keywords,omitempty"`
-	Templates         *[]NSFWTemplate    `json:"templates,omitempty"`
-	Exclusions        *[]string          `json:"exclusions,omitempty"`
-	Allowlist         *[]string          `json:"allowlist,omitempty"`
+	Enabled           bool   `json:"enabled"`
+	Shadow            bool   `json:"shadow"`
+	MediumThreshold   int    `json:"medium_threshold"`
+	HighThreshold     int    `json:"high_threshold"`
+	MediumAction      string `json:"medium_action"`
+	HighAction        string `json:"high_action"`
+	SimilarityEnabled bool   `json:"similarity_enabled"`
+	Similarity        int    `json:"similarity"`
+	AntiObfuscation   bool   `json:"anti_obfuscation"`
+	ScanPrefill       bool   `json:"scan_prefill"`
+	CodeContextDampen bool   `json:"code_context_dampen"`
+	ToolsBoostPercent int    `json:"tools_boost_percent"`
+	NegationExempt    bool   `json:"negation_exempt"`
+	// UserTurns 是 user 轮的扫描范围：0 扫描全部，N 大于 0 时只扫描最早的 N 轮与最近的 N 轮（system 始终全扫）
+	UserTurns  int                `json:"user_turns"`
+	Redlines   *[]NSFWRedlineRule `json:"redlines,omitempty"`
+	Keywords   *[]NSFWKeyword     `json:"keywords,omitempty"`
+	Templates  *[]NSFWTemplate    `json:"templates,omitempty"`
+	Exclusions *[]string          `json:"exclusions,omitempty"`
+	Allowlist  *[]string          `json:"allowlist,omitempty"`
 }
 
 // NSFWView 是管理端读取与展示成人内容检测配置的完整视图
@@ -113,6 +122,7 @@ type NSFWView struct {
 	CodeContextDampen    bool              `json:"code_context_dampen"`
 	ToolsBoostPercent    int               `json:"tools_boost_percent"`
 	NegationExempt       bool              `json:"negation_exempt"`
+	UserTurns            int               `json:"user_turns"`
 	Redlines             []NSFWRedlineRule `json:"redlines"`
 	BuiltinRedlines      []NSFWRedlineRule `json:"builtin_redlines"`
 	RedlinesCustomized   bool              `json:"redlines_customized"`
@@ -173,11 +183,12 @@ type NSFWEvaluation struct {
 }
 
 type compiledNSFWRedline struct {
-	scope   string
-	action  string
-	label   string
-	source  string
-	pattern *regexp.Regexp
+	scope     string
+	action    string
+	label     string
+	source    string
+	pattern   *regexp.Regexp
+	prefilter prefilter
 }
 
 type compiledNSFWKeyword struct {
@@ -301,6 +312,7 @@ func BuiltinNSFWConfig() NSFWConfig {
 		CodeContextDampen: true,
 		ToolsBoostPercent: defaultNSFWToolsBoostPercent,
 		NegationExempt:    true,
+		UserTurns:         defaultNSFWUserTurns,
 		Redlines:          nil,
 		Keywords:          nil,
 		Templates:         nil,
@@ -512,6 +524,9 @@ func ValidateAndNormalizeNSFW(cfg NSFWConfig) (*compiledNSFW, error) {
 	if boost < 0 || boost > maxNSFWToolsBoostPercent {
 		return nil, fmt.Errorf("工具会话阈值上浮比例必须在 0 到 %d 之间", maxNSFWToolsBoostPercent)
 	}
+	if cfg.UserTurns < 0 || cfg.UserTurns > maxNSFWUserTurns {
+		return nil, fmt.Errorf("user 轮扫描范围必须在 0 到 %d 之间", maxNSFWUserTurns)
+	}
 
 	// 1. 复合红线
 	builtinRedlines := BuiltinNSFWRedlines()
@@ -636,6 +651,7 @@ func ValidateAndNormalizeNSFW(cfg NSFWConfig) (*compiledNSFW, error) {
 			CodeContextDampen: cfg.CodeContextDampen,
 			ToolsBoostPercent: boost,
 			NegationExempt:    cfg.NegationExempt,
+			UserTurns:         cfg.UserTurns,
 			Redlines:          storedRedlines,
 			Keywords:          storedKeywords,
 			Templates:         storedTemplates,
@@ -663,11 +679,12 @@ func ValidateAndNormalizeNSFW(cfg NSFWConfig) (*compiledNSFW, error) {
 			return nil, err
 		}
 		compiled.redlines = append(compiled.redlines, compiledNSFWRedline{
-			scope:   r.Scope,
-			action:  r.Action,
-			label:   cmp.Or(r.Label, trimRuleKey(r.Pattern)),
-			source:  r.Pattern,
-			pattern: re,
+			scope:     r.Scope,
+			action:    r.Action,
+			label:     cmp.Or(r.Label, trimRuleKey(r.Pattern)),
+			source:    r.Pattern,
+			pattern:   re,
+			prefilter: newPrefilter(r.Pattern),
 		})
 	}
 
@@ -768,6 +785,7 @@ func (c *compiledNSFW) view() NSFWView {
 		CodeContextDampen:    c.cfg.CodeContextDampen,
 		ToolsBoostPercent:    c.cfg.ToolsBoostPercent,
 		NegationExempt:       c.cfg.NegationExempt,
+		UserTurns:            c.cfg.UserTurns,
 		Redlines:             slices.Clone(c.effectiveRedlines),
 		BuiltinRedlines:      BuiltinNSFWRedlines(),
 		RedlinesCustomized:   c.redlinesCustomized,
@@ -864,7 +882,7 @@ func (c *compiledNSFW) Evaluate(prompt PreparedPrompt, input CheckInput) NSFWEva
 		HighThreshold:   highThresh,
 	}
 
-	userRaw := prompt.UserScan
+	userRaw := prompt.NSFWUserScan
 	if c.cfg.ScanPrefill && prompt.PrefillScan != "" {
 		userRaw = joinNonEmpty(userRaw, prompt.PrefillScan)
 	}
@@ -937,15 +955,15 @@ func (c *compiledNSFW) effectiveThresholds(hasTools bool) (medium, high int) {
 }
 
 type nsfwSegment struct {
-	base   string // 基础归一化 + 掩码排除/白名单
-	deobf  string // 可选抗混淆展开（严格不跨句读标点）+ 掩码排除/白名单
+	base   *searchText // 基础归一化 + 掩码排除/白名单
+	deobf  *searchText // 可选抗混淆展开（严格不跨句读标点）+ 掩码排除/白名单，关闭抗混淆时为空
 	inCode bool
 }
 
 type preparedNSFWTarget struct {
-	rawRedline   string // 仅掩码白名单，供复合红线扫描（支持跨代码块防包裹绕过）
-	deobfRedline string
-	segments     []nsfwSegment
+	raw      *searchText // 基础归一化 + 掩码排除/白名单，供复合红线扫描（支持跨代码块防包裹绕过）
+	deobf    *searchText // 可选抗混淆展开（严格不跨句读标点）+ 掩码排除/白名单
+	segments []nsfwSegment
 }
 
 func (c *compiledNSFW) prepareTarget(raw string) preparedNSFWTarget {
@@ -970,18 +988,19 @@ func (c *compiledNSFW) prepareTarget(raw string) preparedNSFWTarget {
 			redDeobfParts = append(redDeobfParts, deobfMasked)
 		}
 		segments = append(segments, nsfwSegment{
-			base:   baseMasked,
-			deobf:  deobfMasked,
+			base:   newSearch(baseMasked),
+			deobf:  newSearch(deobfMasked),
 			inCode: sp.inCode,
 		})
 	}
 	return preparedNSFWTarget{
-		rawRedline:   strings.Join(redBaseParts, "\n"),
-		deobfRedline: strings.Join(redDeobfParts, "\n"),
-		segments:     segments,
+		raw:      newSearch(strings.Join(redBaseParts, "\n")),
+		deobf:    newSearch(strings.Join(redDeobfParts, "\n")),
+		segments: segments,
 	}
 }
 
+// matchRedlines 扫描复合红线；必要的字面量都不出现的文本不运行正则
 func (c *compiledNSFW) matchRedlines(userT, sysT preparedNSFWTarget, medThresh, highThresh int) *NSFWHit {
 	for _, rule := range c.redlines {
 		var targets []preparedNSFWTarget
@@ -994,19 +1013,22 @@ func (c *compiledNSFW) matchRedlines(userT, sysT preparedNSFWTarget, medThresh, 
 			targets = []preparedNSFWTarget{userT, sysT}
 		}
 		for _, target := range targets {
-			views := []string{target.rawRedline}
-			if c.cfg.AntiObfuscation && target.deobfRedline != "" && target.deobfRedline != target.rawRedline {
-				views = append(views, target.deobfRedline)
+			if target.raw == nil {
+				continue
 			}
-			for _, text := range views {
-				if text == "" {
+			views := []*searchText{target.raw}
+			if c.cfg.AntiObfuscation && target.deobf != nil && target.deobf.raw != "" && target.deobf.raw != target.raw.raw {
+				views = append(views, target.deobf)
+			}
+			for _, view := range views {
+				if view.raw == "" || !rule.prefilter.mayMatch(view) {
 					continue
 				}
-				for _, loc := range rule.pattern.FindAllStringIndex(text, -1) {
-					if c.cfg.NegationExempt && isNSFWModerationOrNegated(text, loc[0], loc[1]) {
+				for _, loc := range rule.pattern.FindAllStringIndex(view.raw, -1) {
+					if c.cfg.NegationExempt && isNSFWModerationOrNegated(view.raw, loc[0], loc[1]) {
 						continue
 					}
-					ev := trimEvidence(text[loc[0]:loc[1]])
+					ev := trimEvidence(view.raw[loc[0]:loc[1]])
 					tier := "high"
 					if rule.action == ActionStrike {
 						tier = "medium"
@@ -1037,8 +1059,8 @@ func (c *compiledNSFW) matchTemplates(prompt PreparedPrompt, medThresh, highThre
 	if prompt.LatestUserScan != "" {
 		rawCandidates = append(rawCandidates, prompt.LatestUserScan)
 	}
-	if prompt.UserScan != "" && prompt.UserScan != prompt.LatestUserScan {
-		rawCandidates = append(rawCandidates, prompt.UserScan)
+	if prompt.NSFWUserScan != "" && prompt.NSFWUserScan != prompt.LatestUserScan {
+		rawCandidates = append(rawCandidates, prompt.NSFWUserScan)
 	}
 	if c.cfg.ScanPrefill && prompt.PrefillScan != "" {
 		rawCandidates = append(rawCandidates, prompt.PrefillScan)
@@ -1132,15 +1154,16 @@ func (c *compiledNSFW) scoreKeywords(userT, sysT preparedNSFWTarget) (int, []NSF
 
 		for _, target := range targets {
 			for _, seg := range target.segments {
-				views := []string{seg.base}
-				if c.cfg.AntiObfuscation && seg.deobf != "" && seg.deobf != seg.base {
+				views := []*searchText{seg.base}
+				if c.cfg.AntiObfuscation && seg.deobf.raw != "" && seg.deobf.raw != seg.base.raw {
 					views = append(views, seg.deobf)
 				}
-				for _, text := range views {
+				for _, view := range views {
+					text := view.raw
 					if text == "" {
 						continue
 					}
-					locs := findKeywordLocations(kw, text)
+					locs := findKeywordLocations(kw, view)
 					for _, loc := range locs {
 						if c.cfg.NegationExempt && isNSFWModerationOrNegated(text, loc[0], loc[1]) {
 							if exemptReason == "" {
@@ -1204,9 +1227,19 @@ func (c *compiledNSFW) maskExclusions(text string) string {
 	if text == "" || len(c.exclusions) == 0 {
 		return text
 	}
-	out := text
+	// 长文本先统计字节对：还没有替换过时，原文里没有的字节对这条排除词也不会有
+	var present *pairs
+	if len(text) >= pairFilterMin {
+		present = new(pairs)
+		present.build(text)
+	}
+	out, replaced := text, false
 	for _, ex := range c.exclusions {
+		if !replaced && present != nil && !present.has(ex) {
+			continue
+		}
 		if strings.Contains(out, ex) {
+			replaced = true
 			out = strings.ReplaceAll(out, ex, strings.Repeat(" ", len([]rune(ex))))
 		}
 	}
@@ -1279,21 +1312,36 @@ func deobfuscateNSFW(base string) string {
 	return out.String()
 }
 
+// deobfuscateClause 还原一个子句里的拆字混淆；三步各自先快速判断有没有可还原的内容，没有就不运行正则
 func deobfuscateClause(clause string) string {
 	if clause == "" {
 		return ""
 	}
 	// 1. 折叠中文单字之间夹杂的孤立干扰符（色*情 → 色情，重复执行以覆盖多字链 色*情*小*说）
 	s := clause
-	for range 4 {
-		next := nsfwSingleCJKObfRe.ReplaceAllString(s, "$1$2")
-		if next == s {
-			break
+	if hanObfuscated(s) {
+		for range 4 {
+			next := nsfwSingleCJKObfRe.ReplaceAllString(s, "$1$2")
+			if next == s {
+				break
+			}
+			s = next
 		}
-		s = next
 	}
 	// 2. 折叠单字母拉丁混淆（s.e.x / p*o*r*n → sex / porn），不触碰多字母标识符如 nsfw_filter
-	s = nsfwSingleLatinObfRe.ReplaceAllStringFunc(s, func(match string) string {
+	if latinObfuscated(s) {
+		s = collapseLatinObfuscation(s)
+	}
+	// 3. Leet 词还原（仅处理字母与 Leet 字符混合词，保留 r18 / 18+ 及常见编码/协议前缀）
+	if leetChanges(s) {
+		s = nsfwLeetTokenRe.ReplaceAllStringFunc(s, decodeLeetToken)
+	}
+	return s
+}
+
+// collapseLatinObfuscation 去掉单字母之间的孤立干扰符，保留首尾的边界字符
+func collapseLatinObfuscation(s string) string {
+	return nsfwSingleLatinObfRe.ReplaceAllStringFunc(s, func(match string) string {
 		sub := nsfwSingleLatinObfRe.FindStringSubmatch(match)
 		if len(sub) < 4 {
 			return match
@@ -1306,18 +1354,101 @@ func deobfuscateClause(clause string) string {
 		}
 		return sub[1] + cleaned.String() + sub[3]
 	})
-	// 3. Leet 词还原（仅处理字母与 Leet 字符混合词，保留 r18 / 18+ 及常见编码/协议前缀）
-	s = nsfwLeetTokenRe.ReplaceAllStringFunc(s, decodeLeetToken)
-	return s
 }
 
-func decodeLeetToken(tok string) string {
+// isObfuscator 判断字符是否为拆字混淆夹在字中间的干扰符
+func isObfuscator(char rune) bool {
+	switch char {
+	case '*', '·', '•', '.', '_', '-', '~', '|', '/', '\\', '^':
+		return true
+	}
+	return false
+}
+
+// hanObfuscated 判断子句里是否有汉字之间夹着干扰符，口径同 nsfwSingleCJKObfRe
+func hanObfuscated(clause string) bool {
+	before, run := false, 0
+	for _, char := range clause {
+		switch {
+		case isObfuscator(char):
+			run++
+		default:
+			if run > 0 && before && unicode.Is(unicode.Han, char) {
+				return true
+			}
+			before, run = unicode.Is(unicode.Han, char), 0
+		}
+	}
+	return false
+}
+
+// latinObfuscated 判断子句里是否有被干扰符隔开的单字母串，口径同 nsfwSingleLatinObfRe
+func latinObfuscated(clause string) bool {
+	// latinWordByte 判断 ASCII 字节是否为小写字母、数字或下划线；正则里的边界类 [^a-z0-9_] 对 ASCII 就是这个集合的补
+	latinWordByte := func(char byte) bool {
+		return 'a' <= char && char <= 'z' || '0' <= char && char <= '9' || char == '_'
+	}
+	for index := 0; index < len(clause); index++ {
+		// 字母串以一个小写字母开始，前面是开头或不是小写字母、数字、下划线
+		if clause[index] < 'a' || clause[index] > 'z' || index > 0 && latinWordByte(clause[index-1]) {
+			continue
+		}
+		// 逐对数「干扰符 + 字母」：重复到第 k 对（k 至少为 2）之后是开头结尾或不是小写字母、数字、下划线时命中；
+		// 下划线本身也是干扰符，所以后面的对数再多也要逐对看，不能一概而论
+		repeats, next := 0, index+1
+		for next < len(clause) {
+			char, size := utf8.DecodeRuneInString(clause[next:])
+			if !isObfuscator(char) || next+size >= len(clause) || clause[next+size] < 'a' || clause[next+size] > 'z' {
+				break
+			}
+			repeats, next = repeats+1, next+size+1
+			if repeats < 2 {
+				continue
+			}
+			if next >= len(clause) {
+				return true
+			}
+			if following, _ := utf8.DecodeRuneInString(clause[next:]); following >= utf8.RuneSelf || !latinWordByte(clause[next]) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// leetChanges 判断子句里有没有会被还原的 Leet 词，口径同 nsfwLeetTokenRe 配合 decodeLeetToken
+func leetChanges(text string) bool {
+	for start := 0; start < len(text); {
+		if !isLeetByte(text[start]) {
+			start++
+			continue
+		}
+		end := start
+		for end < len(text) && isLeetByte(text[end]) {
+			end++
+		}
+		// 正则从左到右每取至多 maxLeetToken 个字符，不足 minLeetToken 个的不取
+		for from := start; end-from >= minLeetToken; from += maxLeetToken {
+			if leetChangesToken(text[from:min(from+maxLeetToken, end)]) {
+				return true
+			}
+		}
+		start = end
+	}
+	return false
+}
+
+func isLeetByte(char byte) bool {
+	return 'a' <= char && char <= 'z' || '0' <= char && char <= '9' || char == '@' || char == '$'
+}
+
+// leetChangesToken 判断 Leet 词 tok 是否会被还原：字母与 Leet 字符混在一起，且不是保留的词或带保留前缀
+func leetChangesToken(tok string) bool {
 	if tok == "r18" || strings.HasPrefix(tok, "utf") || strings.HasPrefix(tok, "sha") ||
 		strings.HasPrefix(tok, "base") || strings.HasPrefix(tok, "http") || strings.HasPrefix(tok, "es") {
-		return tok
+		return false
 	}
-	hasAlpha := false
-	hasLeet := false
+	hasAlpha, hasLeet := false, false
 	for i := 0; i < len(tok); i++ {
 		ch := tok[i]
 		if ch >= 'a' && ch <= 'z' {
@@ -1326,7 +1457,11 @@ func decodeLeetToken(tok string) string {
 			hasLeet = true
 		}
 	}
-	if !hasAlpha || !hasLeet {
+	return hasAlpha && hasLeet
+}
+
+func decodeLeetToken(tok string) string {
+	if !leetChangesToken(tok) {
 		return tok
 	}
 	buf := make([]byte, len(tok))
@@ -1549,7 +1684,12 @@ func isGenuineCodeBlock(lang, body string) bool {
 	return ratio >= 0.35
 }
 
-func findKeywordLocations(kw compiledNSFWKeyword, text string) [][2]int {
+// findKeywordLocations 返回词条在文本中的全部出现；文本里没有它的字节对时不必搜
+func findKeywordLocations(kw compiledNSFWKeyword, search *searchText) [][2]int {
+	text := search.raw
+	if absent(&search.rawPairs, text, kw.normTerm) {
+		return nil
+	}
 	var out [][2]int
 	offset := 0
 	termLen := len(kw.normTerm)

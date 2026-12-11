@@ -40,6 +40,7 @@ interface NSFWDraft {
   code_context_dampen: boolean
   tools_boost_percent: number
   negation_exempt: boolean
+  user_turns: number
   redlines: NSFWRedlineRule[]
   keywords: NSFWKeyword[]
   templates: NSFWTemplate[]
@@ -69,6 +70,7 @@ function toDraft(data: NSFWView): NSFWDraft {
     code_context_dampen: data.code_context_dampen,
     tools_boost_percent: data.tools_boost_percent,
     negation_exempt: data.negation_exempt,
+    user_turns: data.user_turns,
     redlines: data.redlines.map((r) => ({ ...r })),
     keywords: data.keywords.map((k) => ({ ...k })),
     templates: data.templates.map((t) => ({ ...t })),
@@ -133,6 +135,7 @@ function draftKey(d: NSFWDraft): string {
     code_context_dampen: d.code_context_dampen,
     tools_boost_percent: d.tools_boost_percent,
     negation_exempt: d.negation_exempt,
+    user_turns: d.user_turns,
     redlines: redlineKey(d.redlines),
     keywords: keywordKey(d.keywords),
     templates: templateKey(d.templates),
@@ -304,6 +307,7 @@ export function NsfwSettings({
       code_context_dampen: draft.code_context_dampen,
       tools_boost_percent: Math.max(0, Math.floor(draft.tools_boost_percent || 0)),
       negation_exempt: draft.negation_exempt,
+      user_turns: Math.min(50, Math.max(0, Math.floor(draft.user_turns || 0))),
       redlines:
         redlineKey(cleanedRedlines) === redlineKey(serverData.builtin_redlines)
           ? null
@@ -516,6 +520,22 @@ export function NsfwSettings({
                   patch({ scan_prefill: checked })
                 }}
               />
+            </FormRow>
+            <FormRow id="nsfw-user-turns" label={m.nsfwUserTurnsLabel} hint={m.nsfwUserTurnsHint}>
+              <div className="flex items-center gap-2">
+                <Input
+                  id="nsfw-user-turns"
+                  type="number"
+                  min={0}
+                  max={50}
+                  className="w-24 h-control-sm font-mono text-xs"
+                  value={draft.user_turns}
+                  onChange={(e) => {
+                    patch({ user_turns: Math.max(0, Number(e.target.value) || 0) })
+                  }}
+                />
+                <span className="text-xs text-foreground-muted">{m.nsfwUserTurnsUnit}</span>
+              </div>
             </FormRow>
             <FormRow
               id="nsfw-code-dampen"

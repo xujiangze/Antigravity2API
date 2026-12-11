@@ -9,9 +9,10 @@ import { Input, Textarea } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { useTestIntercept } from '@/features/intercept/queries'
-import type { StageId } from '@/features/intercept/types'
+import { type StageId, type TestTiming } from '@/features/intercept/types'
 import { errorMessage } from '@/lib/api'
-import { useMessages } from '@/lib/i18n'
+import { formatLatency } from '@/lib/format'
+import { fill, useI18n, useMessages } from '@/lib/i18n'
 
 export function TestInterceptDialog({
   open,
@@ -22,6 +23,7 @@ export function TestInterceptDialog({
 }) {
   const m = useMessages('intercept')
   const app = useMessages('app')
+  const { locale } = useI18n()
   const runTest = useTestIntercept()
 
   const [model, setModel] = useState('claude-sonnet-5-5')
@@ -61,6 +63,29 @@ export function TestInterceptDialog({
   }
 
   const result = runTest.data
+  // timingKeys 把关卡对应到试跑结果里的耗时字段，设备封禁只查内存表不计时
+  const timingKeys: Partial<Record<StageId, keyof TestTiming>> = {
+    distill: 'distill',
+    nsfw: 'nsfw',
+    'hard-regex': 'hard',
+    refusal: 'refusal',
+    'client-prompt': 'client',
+  }
+  // elapsedOf 返回某一关这次试跑的耗时，没有执行或耗时不足 1 微秒时不显示
+  const elapsedOf = (gate: StageId) => {
+    const key = timingKeys[gate]
+    if (!key || !result) return undefined
+    const us = result.timing[key]
+    return us > 0 ? formatLatency(us / 1000, locale) : undefined
+  }
+  const checkTotal = result
+    ? result.timing.prepare +
+      result.timing.distill +
+      result.timing.nsfw +
+      result.timing.hard +
+      result.timing.refusal +
+      result.timing.client
+    : 0
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -269,6 +294,13 @@ export function TestInterceptDialog({
                 </p>
               )}
 
+              <p className="text-xs text-foreground-muted tabular-nums">
+                {fill(m.testTiming, {
+                  prepare: formatLatency(result.timing.prepare / 1000, locale),
+                  total: formatLatency(checkTotal / 1000, locale),
+                })}
+              </p>
+
               <ul className="divide-y divide-border rounded-md border border-border bg-surface">
                 {result.steps.map((step, idx) => (
                   <li key={step.gate} className="flex flex-col gap-1 px-3 py-2 text-xs">
@@ -282,25 +314,32 @@ export function TestInterceptDialog({
                           </span>
                         )}
                       </div>
-                      <Badge
-                        tone={
-                          step.status === 'blocked'
-                            ? 'error'
+                      <span className="flex shrink-0 items-center gap-2">
+                        {elapsedOf(step.gate) && (
+                          <span className="font-mono text-foreground-muted tabular-nums">
+                            {elapsedOf(step.gate)}
+                          </span>
+                        )}
+                        <Badge
+                          tone={
+                            step.status === 'blocked'
+                              ? 'error'
+                              : step.status === 'shadow'
+                                ? 'warning'
+                                : step.status === 'passed'
+                                  ? 'success'
+                                  : 'neutral'
+                          }
+                        >
+                          {step.status === 'blocked'
+                            ? m.testStepBlocked
                             : step.status === 'shadow'
-                              ? 'warning'
+                              ? m.testStepShadow
                               : step.status === 'passed'
-                                ? 'success'
-                                : 'neutral'
-                        }
-                      >
-                        {step.status === 'blocked'
-                          ? m.testStepBlocked
-                          : step.status === 'shadow'
-                            ? m.testStepShadow
-                            : step.status === 'passed'
-                              ? m.testStepPassed
-                              : m.testStepSkipped}
-                      </Badge>
+                                ? m.testStepPassed
+                                : m.testStepSkipped}
+                        </Badge>
+                      </span>
                     </div>
                     {step.gate === 'nsfw' &&
                       ((step.matched_terms?.length ?? 0) > 0 ||

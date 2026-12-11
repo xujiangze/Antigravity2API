@@ -291,6 +291,7 @@ func TestBlockedErrorTraceAndEnglishTranslation(t *testing.T) {
 		"已恢复成人内容检测出厂默认配置",
 		"已更新成人内容检测配置 | 开启=true | 观察=true | 词条=120",
 		"请求命中成人内容风控限制",
+		"本地检查完成 | " + (&requestdb.CheckTiming{Scan: 750, Prepare: 1500, NSFW: 24_600, Total: 27_500}).LogText(),
 	} {
 		for _, locale := range []string{"en", "de", "fr", "ja", "ko", "zh-TW"} {
 			got := i18n.Translate(locale, msg)
@@ -330,5 +331,47 @@ func TestBlockedErrorTraceAndEnglishTranslation(t *testing.T) {
 	verdict, ok := requestdb.ParseInterceptVerdict(entry.Row.Intercept)
 	if !ok || verdict.Kind != "block" || verdict.By != intercept.GateHardRegex || verdict.Rule != `\b(?:jailbreak|dan)\s+mode\b` {
 		t.Fatalf("expected structured verdict auto-captured on trace finish, got: %q (%+v)", entry.Row.Intercept, verdict)
+	}
+}
+
+// TestInterceptLatencyEndpoint 验证本地检查耗时接口按时间范围汇总有耗时记录的请求
+func TestInterceptLatencyEndpoint(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "requests.db")
+	ledger, err := requestdb.Open(path)
+	if err != nil {
+		t.Fatalf("Open ledger failed: %v", err)
+	}
+	now := time.Now().UTC()
+	ledger.Record(requestdb.Entry{Row: requestdb.Row{
+		ID: "req_checked", Time: now, Model: "gemini-4-neon", Status: http.StatusOK, State: requestdb.StateCompleted,
+		CheckTiming: &requestdb.CheckTiming{Scan: 800, NSFW: 24_000, Total: 25_000},
+	}})
+	ledger.Record(requestdb.Entry{Row: requestdb.Row{
+		ID: "req_unchecked", Time: now, Model: "gemini-4-neon", Status: http.StatusOK, State: requestdb.StateCompleted,
+	}})
+	if err := ledger.Close(); err != nil {
+		t.Fatal(err)
+	}
+	ledger, err = requestdb.Open(path)
+	if err != nil {
+		t.Fatalf("reopen ledger failed: %v", err)
+	}
+	defer ledger.Close()
+
+	handler := (&server{ledger: ledger}).admin()
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/intercept/latency?range=today", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/intercept/latency status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var report requestdb.CheckLatency
+	if err := json.Unmarshal(rec.Body.Bytes(), &report); err != nil {
+		t.Fatalf("decode latency: %v", err)
+	}
+	if report.Requests != 1 || len(report.Buckets) != 1 || report.Buckets[0].P50MS != 25 || report.MaxMS != 25 {
+		t.Fatalf("unexpected latency: %+v", report)
+	}
+	if len(report.Stages) != 2 || report.Stages[0].Stage != "scan" || report.Stages[0].AvgMS != 0.8 || report.Stages[1].Stage != "nsfw" || report.Stages[1].AvgMS != 24 {
+		t.Fatalf("unexpected stages: %+v", report.Stages)
 	}
 }

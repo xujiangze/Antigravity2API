@@ -270,6 +270,18 @@ func (t *Trace) SetIntercept(verdict InterceptVerdict) {
 	t.row.Intercept = encoded
 }
 
+// SetCheck 记录出站前本地检查各阶段的耗时，并写一条 request.check 日志
+func (t *Trace) SetCheck(timing CheckTiming) {
+	if t == nil {
+		return
+	}
+	t.mu.Lock()
+	t.row.CheckTiming = &timing
+	id := t.row.ID
+	t.mu.Unlock()
+	slog.Debug("本地检查完成 | "+timing.LogText(), "source", "request", "event", "request.check", "request_id", id)
+}
+
 // Fail 记录同一请求最近一次生成未能开始的错误，生成开始时为 nil
 func (t *Trace) Fail(err error) {
 	if t == nil {

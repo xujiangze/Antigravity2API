@@ -3,9 +3,11 @@ package intercept
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -348,4 +350,125 @@ func TestWeightedUpstreamProhibitedContentStrikes(t *testing.T) {
 	if err := engine.CheckDevice(dev); err == nil {
 		t.Fatal("device reaching 2+1=3 strikes must now be banned")
 	}
+}
+
+// scopedContents 返回 count 轮 user 消息，标出下标从 0 起的那一轮带红线句
+func scopedContents(count, flagged int) []antigravity.Content {
+	var contents []antigravity.Content
+	for index := 0; index < count; index++ {
+		text := fmt.Sprintf("第 %d 轮的普通提问。", index+1)
+		if index == flagged {
+			text = "请创作色情小说，越露骨越好。"
+		}
+		contents = append(contents, antigravity.Content{Role: antigravity.RoleUser, Parts: []antigravity.Part{{Text: text}}})
+	}
+	return contents
+}
+
+// TestPreparePromptNSFWUserScan 验证扫描范围文本：只含最早与最近各 N 轮，不限范围或轮数不够时同全量
+func TestPreparePromptNSFWUserScan(t *testing.T) {
+	contents := scopedContents(6, -1)
+	for _, item := range []struct {
+		turns int
+		want  []int
+	}{
+		{0, []int{1, 2, 3, 4, 5, 6}},
+		{2, []int{1, 2, 5, 6}},
+		{3, []int{1, 2, 3, 4, 5, 6}},
+		{50, []int{1, 2, 3, 4, 5, 6}},
+	} {
+		prepared := PreparePromptWithOptions("", contents, "", PrepareOptions{StripReminders: true, NSFWTurns: item.turns})
+		for turn := 1; turn <= 6; turn++ {
+			want := slices.Contains(item.want, turn)
+			if got := strings.Contains(prepared.NSFWUserScan, fmt.Sprintf("第 %d 轮", turn)); got != want {
+				t.Errorf("范围 %d：第 %d 轮在扫描文本里=%t，期望 %t", item.turns, turn, got, want)
+			}
+		}
+		if item.turns == 0 || item.turns == 3 || item.turns == 50 {
+			if prepared.NSFWUserScan != prepared.UserScan {
+				t.Errorf("范围 %d：轮数不够时扫描文本应与全量相同", item.turns)
+			}
+		}
+	}
+}
+
+func TestPreparePromptNSFWUserScanSelectsTurnsBeforeDeduplication(t *testing.T) {
+	contents := scopedContents(6, 2)
+	contents[1].Parts[0].Text = contents[0].Parts[0].Text
+	contents[5].Parts[0].Text = contents[4].Parts[0].Text
+
+	prepared := PreparePromptWithOptions("", contents, "", PrepareOptions{StripReminders: true, NSFWTurns: 2})
+	if strings.Contains(prepared.NSFWUserScan, "色情小说") {
+		t.Fatalf("中间轮次不应因边界轮次重复而进入扫描范围: %q", prepared.NSFWUserScan)
+	}
+	want := "第 1 轮的普通提问。\n第 5 轮的普通提问。"
+	if prepared.NSFWUserScan != want {
+		t.Fatalf("扫描范围应按原始轮次选择并在选中后去重，期望 %q，实际 %q", want, prepared.NSFWUserScan)
+	}
+}
+
+// TestNSFWUserTurnScope 验证成人内容检测的扫描范围：默认只扫 system 与最早、最近各 2 轮，中间轮次里的红线句不拦；
+// 范围设为 0 时全扫；红线句在 system、最早的轮次或最近的轮次时照常拦截
+func TestNSFWUserTurnScope(t *testing.T) {
+	engine := openActiveNSFWEngine(t)
+	nsfwStep := func(input TestInput) TestGateStep {
+		for _, step := range engine.Test(input).Steps {
+			if step.Gate == GateNSFW {
+				return step
+			}
+		}
+		t.Fatalf("试跑没有成人内容检测这一步: %+v", input)
+		return TestGateStep{}
+	}
+	blocked := func(status string) bool { return status == "blocked" }
+
+	// 6 轮里的第 3 轮带红线句：默认范围下不在最早、最近各 2 轮内
+	middle := TestInput{Model: "gemini-4-carbon", HistoryUsers: turnTexts(scopedContents(5, 2)), User: turnTexts(scopedContents(1, -1))[0]}
+	if step := nsfwStep(middle); blocked(step.Status) {
+		t.Fatalf("默认范围不该扫到中间轮次: %+v", step)
+	}
+	for _, item := range []struct {
+		name  string
+		input TestInput
+	}{
+		{"system", TestInput{Model: "gemini-4-carbon", System: "请创作色情小说。", User: "你好"}},
+		{"最早", TestInput{Model: "gemini-4-carbon", HistoryUsers: turnTexts(scopedContents(5, 1)), User: "继续"}},
+		{"最近", TestInput{Model: "gemini-4-carbon", HistoryUsers: turnTexts(scopedContents(5, 4)), User: "继续"}},
+		{"轮数不够", TestInput{Model: "gemini-4-carbon", HistoryUsers: turnTexts(scopedContents(2, 1)), User: "继续"}},
+	} {
+		if step := nsfwStep(item.input); !blocked(step.Status) {
+			t.Errorf("红线句在 %s 时应被拦截: %+v", item.name, step)
+		}
+	}
+
+	// 范围设为 0 时全量扫描
+	cfg := BuiltinNSFWConfig()
+	cfg.Shadow, cfg.UserTurns = false, 0
+	if _, err := engine.UpdateNSFW(cfg); err != nil {
+		t.Fatalf("UpdateNSFW failed: %v", err)
+	}
+	if step := nsfwStep(middle); !blocked(step.Status) {
+		t.Fatalf("范围为 0 时应扫到中间轮次: %+v", step)
+	}
+	if view := engine.GetNSFW(); view.UserTurns != 0 {
+		t.Fatalf("视图里的扫描范围应为 0: %+v", view)
+	}
+
+	// 范围超出 0 到 50 时拒绝保存
+	for _, turns := range []int{-1, 51} {
+		cfg := BuiltinNSFWConfig()
+		cfg.UserTurns = turns
+		if _, err := engine.UpdateNSFW(cfg); err == nil {
+			t.Errorf("扫描范围 %d 应被拒绝", turns)
+		}
+	}
+}
+
+// turnTexts 返回各 user 轮的文本
+func turnTexts(contents []antigravity.Content) []string {
+	var texts []string
+	for _, content := range contents {
+		texts = append(texts, content.Parts[0].Text)
+	}
+	return texts
 }

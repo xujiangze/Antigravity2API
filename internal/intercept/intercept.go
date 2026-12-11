@@ -137,6 +137,18 @@ type TestGateStep struct {
 	ExemptedTerms   []NSFWExemptedTerm `json:"exempted_terms,omitempty"`
 }
 
+// Timing 是一次检查各阶段的耗时（微秒）：文本预处理、等待引擎锁与第 2 至 6 关
+// 第 1 关设备封禁只查内存表，不单独计时；请求在某一关被拦下时其后各关为 0
+type Timing struct {
+	Prepare int64 `json:"prepare"`
+	Wait    int64 `json:"wait"`
+	Distill int64 `json:"distill"`
+	NSFW    int64 `json:"nsfw"`
+	Hard    int64 `json:"hard"`
+	Refusal int64 `json:"refusal"`
+	Client  int64 `json:"client"`
+}
+
 // TestResult 是管理端试跑检测的只读模拟输出
 type TestResult struct {
 	Blocked    bool           `json:"blocked"`
@@ -148,6 +160,8 @@ type TestResult struct {
 	Keyword    string         `json:"keyword,omitempty"`
 	Rule       string         `json:"rule,omitempty"`
 	Steps      []TestGateStep `json:"steps"`
+	// Timing 是文本预处理与各关卡的耗时（微秒）
+	Timing Timing `json:"timing"`
 }
 
 // BlockedError 表示请求在选号出站前被风控关卡拦截，公开协议默认映射为不可自动重试的 HTTP 400
@@ -636,26 +650,37 @@ func (e *Engine) CheckDevice(device ClientDevice) error {
 // 第 6 关不受风控总开关影响：总开关关闭时只执行客户端识别
 // 返回提取好的 PreparedPrompt 以便在放行出站后若遭遇上游拒答时直接复用
 func (e *Engine) Check(input CheckInput) (PreparedPrompt, error) {
+	prepared, _, err := e.CheckTimed(input)
+	return prepared, err
+}
+
+// CheckTimed 同 Check，另返回文本预处理、等待引擎锁与各关卡的耗时
+func (e *Engine) CheckTimed(input CheckInput) (PreparedPrompt, Timing, error) {
+	var timing Timing
 	if e == nil {
-		return PreparePrompt(input.SanitizedSystem, input.SanitizedContents, input.Suffix), nil
+		return PreparePrompt(input.SanitizedSystem, input.SanitizedContents, input.Suffix), timing, nil
 	}
 
 	e.mu.RLock()
 	enabled := e.policy.Enabled
 	prepOpts := e.hardRegex.prepareOptions()
+	prepOpts.NSFWTurns = e.nsfw.turnLimit()
 	e.mu.RUnlock()
 
+	var at time.Time
+	at = time.Now()
 	prepared := PreparePromptWithOptions(input.SanitizedSystem, input.SanitizedContents, input.Suffix, prepOpts)
-	if !enabled {
-		e.mu.Lock()
-		defer e.mu.Unlock()
-		return e.settleClientPromptLocked(e.now().UTC(), e.judgeClientPromptLocked(input), prepared, input)
-	}
+	timing.Prepare = microsSince(at)
 
+	at = time.Now()
 	e.mu.Lock()
+	timing.Wait = microsSince(at)
 	defer e.mu.Unlock()
-	if !e.policy.Enabled {
-		return e.settleClientPromptLocked(e.now().UTC(), e.judgeClientPromptLocked(input), prepared, input)
+	if !enabled || !e.policy.Enabled {
+		at = time.Now()
+		prepared, err := e.settleClientPromptLocked(e.now().UTC(), e.judgeClientPromptLocked(input), prepared, input)
+		timing.Client = microsSince(at)
+		return prepared, timing, err
 	}
 
 	now := e.now().UTC()
@@ -668,7 +693,7 @@ func (e *Engine) Check(input CheckInput) (PreparedPrompt, error) {
 			ban.HitCount++
 			ban.LastSeenAt = now
 			e.persistBanHit(ban.DeviceID, ban.HitCount, now)
-			return prepared, &BlockedError{
+			return prepared, timing, &BlockedError{
 				Kind:    KindDeviceBanned,
 				Gate:    GateDevice,
 				Reason:  ban.Reason,
@@ -680,13 +705,16 @@ func (e *Engine) Check(input CheckInput) (PreparedPrompt, error) {
 
 	// 第 2 关：蒸馏检测（收割包装 → 蒸馏正则 → 题目指纹 → 拦截模板 → 赛题结构；不写入拒答缓存）
 	if e.distill != nil && e.distill.cfg.Enabled {
-		if hit := e.distill.Match(prepared, input); hit != nil {
+		at = time.Now()
+		hit := e.distill.Match(prepared, input)
+		timing.Distill = microsSince(at)
+		if hit != nil {
 			reason := "distill:" + hit.Layer
 			if hit.Evidence != "" {
 				reason += " (" + hit.Evidence + ")"
 			}
 			e.applyEnforcementLocked(now, device, hit.Action, prepared.CombinedHash, reason, preview)
-			return prepared, &BlockedError{
+			return prepared, timing, &BlockedError{
 				Kind:      KindDistill,
 				Gate:      GateDistill,
 				Reason:    hit.Layer + ": " + hit.Evidence,
@@ -700,7 +728,10 @@ func (e *Engine) Check(input CheckInput) (PreparedPrompt, error) {
 
 	// 第 3 关：成人内容检测（复合红线 → 静态模板双段相似度 → 防误伤去重加权词簇；支持观察模式，不写入拒答缓存）
 	if e.nsfw != nil && e.nsfw.cfg.Enabled {
-		if hit := e.nsfw.Match(prepared, input); hit != nil {
+		at = time.Now()
+		hit := e.nsfw.Match(prepared, input)
+		timing.NSFW = microsSince(at)
+		if hit != nil {
 			if e.nsfw.cfg.Shadow {
 				prepared.Shadow = &ShadowVerdict{
 					Gate:    GateNSFW,
@@ -717,7 +748,7 @@ func (e *Engine) Check(input CheckInput) (PreparedPrompt, error) {
 					reason += " (" + hit.Keyword + ")"
 				}
 				e.applyEnforcementLocked(now, device, hit.Action, prepared.CombinedHash, reason, preview)
-				return prepared, &BlockedError{
+				return prepared, timing, &BlockedError{
 					Kind:    KindNSFW,
 					Gate:    GateNSFW,
 					Keyword: hit.Keyword,
@@ -729,7 +760,10 @@ func (e *Engine) Check(input CheckInput) (PreparedPrompt, error) {
 
 	// 第 4 关：硬正则（破限 / 破解 / 自定义；不写入拒答缓存）
 	if e.hardRegex != nil && e.hardRegex.cfg.Enabled {
-		if hit := e.hardRegex.Match(prepared); hit != nil {
+		at = time.Now()
+		hit := e.hardRegex.Match(prepared)
+		timing.Hard = microsSince(at)
+		if hit != nil {
 			reason := "hard_regex:" + hit.Category
 			if hit.Evidence != "" {
 				reason += " (" + hit.Evidence + ")"
@@ -739,7 +773,7 @@ func (e *Engine) Check(input CheckInput) (PreparedPrompt, error) {
 			if hit.Evidence != "" {
 				label += ": " + hit.Evidence
 			}
-			return prepared, &BlockedError{
+			return prepared, timing, &BlockedError{
 				Kind:    KindHardRegex,
 				Gate:    GateHardRegex,
 				Reason:  label,
@@ -751,13 +785,22 @@ func (e *Engine) Check(input CheckInput) (PreparedPrompt, error) {
 
 	// 第 5 关：双轨拒答缓存（精确匹配优先，随后 128 槽 MinHash 近似匹配）
 	if e.policy.RefusalEnabled {
-		if exact := e.matchExactLocked(prepared); exact != nil {
+		at = time.Now()
+		exact := e.matchExactLocked(prepared)
+		var near *RefusalEntry
+		var score float64
+		if exact == nil && e.policy.SimilarityEnabled {
+			threshold := float64(e.policy.Similarity) / 100.0
+			near, score = e.matchSimilarLocked(prepared, threshold)
+		}
+		timing.Refusal = microsSince(at)
+		if exact != nil {
 			exact.HitCount++
 			exact.LastSeenAt = now
 			e.promoteActiveLocked(exact)
 			e.persistRefusalHit(exact.Fingerprint, exact.HitCount, now)
 			e.recordStrikeLocked(now, device, prepared.CombinedHash, "refusal_exact:"+exact.Track, preview)
-			return prepared, &BlockedError{
+			return prepared, timing, &BlockedError{
 				Kind:    KindRefusalExact,
 				Gate:    GateRefusal,
 				Track:   exact.Track,
@@ -766,33 +809,38 @@ func (e *Engine) Check(input CheckInput) (PreparedPrompt, error) {
 			}
 		}
 
-		if e.policy.SimilarityEnabled {
-			threshold := float64(e.policy.Similarity) / 100.0
-			if near, score := e.matchSimilarLocked(prepared, threshold); near != nil {
-				near.HitCount++
-				near.LastSeenAt = now
-				e.promoteActiveLocked(near)
-				e.persistRefusalHit(near.Fingerprint, near.HitCount, now)
-				pct := int(math.Round(score * 100))
-				e.recordStrikeLocked(now, device, prepared.CombinedHash, fmt.Sprintf("refusal_similar:%s(%d%%)", near.Track, pct), preview)
-				return prepared, &BlockedError{
-					Kind:       KindRefusalSimilar,
-					Gate:       GateRefusal,
-					Track:      near.Track,
-					Similarity: pct,
-					Keyword:    "similar",
-					Rule:       near.Track,
-				}
+		if near != nil {
+			near.HitCount++
+			near.LastSeenAt = now
+			e.promoteActiveLocked(near)
+			e.persistRefusalHit(near.Fingerprint, near.HitCount, now)
+			pct := int(math.Round(score * 100))
+			e.recordStrikeLocked(now, device, prepared.CombinedHash, fmt.Sprintf("refusal_similar:%s(%d%%)", near.Track, pct), preview)
+			return prepared, timing, &BlockedError{
+				Kind:       KindRefusalSimilar,
+				Gate:       GateRefusal,
+				Track:      near.Track,
+				Similarity: pct,
+				Keyword:    "similar",
+				Rule:       near.Track,
 			}
 		}
 	}
 
 	// 第 6 关：客户端识别（白名单；未识别时记入待审清单，不计设备违规，不写入拒答缓存）
-	return e.settleClientPromptLocked(now, e.judgeClientPromptLocked(input), prepared, input)
+	at = time.Now()
+	prepared, err := e.settleClientPromptLocked(now, e.judgeClientPromptLocked(input), prepared, input)
+	timing.Client = microsSince(at)
+	return prepared, timing, err
 }
 
-// Test 只读模拟执行六道风控关卡，用于管理端「试跑检测」，不落库、不记次也不封禁设备
-func (e *Engine) Test(req TestInput) TestResult {
+// microsSince 返回自 start 起经过的微秒数
+func microsSince(start time.Time) int64 {
+	return time.Since(start).Microseconds()
+}
+
+// Test 只读模拟执行六道风控关卡，用于管理端「试跑检测」，不落库、不记次也不封禁设备，并返回文本预处理与各关卡的耗时
+func (e *Engine) Test(req TestInput) (result TestResult) {
 	var contents []antigravity.Content
 	for _, past := range req.HistoryUsers {
 		if strings.TrimSpace(past) != "" {
@@ -822,7 +870,13 @@ func (e *Engine) Test(req TestInput) TestResult {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 
-	prepared := PreparePromptWithOptions(req.System, contents, "", e.hardRegex.prepareOptions())
+	prepOpts := e.hardRegex.prepareOptions()
+	prepOpts.NSFWTurns = e.nsfw.turnLimit()
+	at := time.Now()
+	prepared := PreparePromptWithOptions(req.System, contents, "", prepOpts)
+	var timing Timing
+	timing.Prepare = microsSince(at)
+	defer func() { result.Timing = timing }()
 	checkIn := CheckInput{
 		Model:             req.Model,
 		ClientPrompt:      &ClientPrompt{System: req.System},
@@ -840,7 +894,10 @@ func (e *Engine) Test(req TestInput) TestResult {
 		for _, gate := range []string{GateDevice, GateDistill, GateNSFW, GateHardRegex, GateRefusal} {
 			steps = append(steps, TestGateStep{Gate: gate, Status: "skipped", Detail: "全局风控开关已关闭"})
 		}
-		return e.finishClientPromptTestLocked(steps, req.System)
+		at = time.Now()
+		result = e.finishClientPromptTestLocked(steps, req.System)
+		timing.Client = microsSince(at)
+		return result
 	}
 
 	// 第 1 关：设备封禁
@@ -886,9 +943,11 @@ func (e *Engine) Test(req TestInput) TestResult {
 	}
 
 	// 第 2 关：蒸馏检测
+	at = time.Now()
 	if e.distill == nil || !e.distill.cfg.Enabled {
 		steps = append(steps, TestGateStep{Gate: GateDistill, Status: "skipped"})
 	} else if hit := e.distill.Match(prepared, checkIn); hit != nil {
+		timing.Distill = microsSince(at)
 		steps = append(steps, TestGateStep{
 			Gate:    GateDistill,
 			Status:  "blocked",
@@ -921,6 +980,7 @@ func (e *Engine) Test(req TestInput) TestResult {
 			Steps:      steps,
 		}
 	} else {
+		timing.Distill = microsSince(at)
 		steps = append(steps, TestGateStep{Gate: GateDistill, Status: "passed"})
 	}
 
@@ -929,7 +989,9 @@ func (e *Engine) Test(req TestInput) TestResult {
 	if e.nsfw == nil || !e.nsfw.cfg.Enabled {
 		steps = append(steps, TestGateStep{Gate: GateNSFW, Status: "skipped"})
 	} else {
+		at = time.Now()
 		eval := e.nsfw.Evaluate(prepared, checkIn)
+		timing.NSFW = microsSince(at)
 		if eval.Hit != nil {
 			hit := eval.Hit
 			if e.nsfw.cfg.Shadow {
@@ -1001,9 +1063,11 @@ func (e *Engine) Test(req TestInput) TestResult {
 	}
 
 	// 第 4 关：硬正则
+	at = time.Now()
 	if e.hardRegex == nil || !e.hardRegex.cfg.Enabled {
 		steps = append(steps, TestGateStep{Gate: GateHardRegex, Status: "skipped"})
 	} else if hit := e.hardRegex.Match(prepared); hit != nil {
+		timing.Hard = microsSince(at)
 		label := hit.Category
 		if hit.Evidence != "" {
 			label += ": " + hit.Evidence
@@ -1033,13 +1097,16 @@ func (e *Engine) Test(req TestInput) TestResult {
 			Steps:      steps,
 		}
 	} else {
+		timing.Hard = microsSince(at)
 		steps = append(steps, TestGateStep{Gate: GateHardRegex, Status: "passed"})
 	}
 
 	// 第 5 关：拒答缓存
+	at = time.Now()
 	if !e.policy.RefusalEnabled {
 		steps = append(steps, TestGateStep{Gate: GateRefusal, Status: "skipped"})
 	} else if exact := e.matchExactLocked(prepared); exact != nil {
+		timing.Refusal = microsSince(at)
 		steps = append(steps, TestGateStep{
 			Gate:    GateRefusal,
 			Status:  "blocked",
@@ -1065,6 +1132,7 @@ func (e *Engine) Test(req TestInput) TestResult {
 	} else if e.policy.SimilarityEnabled {
 		threshold := float64(e.policy.Similarity) / 100.0
 		if near, score := e.matchSimilarLocked(prepared, threshold); near != nil {
+			timing.Refusal = microsSince(at)
 			pct := int(math.Round(score * 100))
 			steps = append(steps, TestGateStep{
 				Gate:    GateRefusal,
@@ -1089,14 +1157,18 @@ func (e *Engine) Test(req TestInput) TestResult {
 				Steps:      steps,
 			}
 		}
+		timing.Refusal = microsSince(at)
 		steps = append(steps, TestGateStep{Gate: GateRefusal, Status: "passed"})
 	} else {
+		timing.Refusal = microsSince(at)
 		steps = append(steps, TestGateStep{Gate: GateRefusal, Status: "passed"})
 	}
 
 	// 第 6 关：客户端识别
 	if shadowHit != nil {
+		at = time.Now()
 		step, errObj := e.clientPromptTestLocked(checkIn)
+		timing.Client = microsSince(at)
 		steps = append(steps, step)
 		if errObj != nil {
 			return TestResult{
@@ -1118,7 +1190,10 @@ func (e *Engine) Test(req TestInput) TestResult {
 			Steps:   steps,
 		}
 	}
-	return e.finishClientPromptTestLocked(steps, req.System)
+	at = time.Now()
+	result = e.finishClientPromptTestLocked(steps, req.System)
+	timing.Client = microsSince(at)
+	return result
 }
 
 // finishClientPromptTestLocked 在试跑步骤末尾补上第 6 关客户端识别的结果，调用方持有 mu；前五关都没有拦截时它决定试跑的结论

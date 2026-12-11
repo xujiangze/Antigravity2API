@@ -69,6 +69,7 @@ JSON 格式每行一条事件：
 | `http.access` | 每个 HTTP 请求结束 |
 | `request.started` | 公开请求首次调用生成或打开 Live 会话 |
 | `request.progress` | 分配账户、换账户、上游尝试结束、排队与请求准备等待、流式等待 |
+| `request.check` | 生成请求出站前的本地检查（删拒绝句与各风控关卡）结束，附各阶段耗时，DEBUG |
 | `request.finished` | 公开请求结束并写入账本 |
 | `upstream.request` | 生成以外的一次上游请求结束，或上游生成请求发出失败 |
 
@@ -146,6 +147,15 @@ WARN  other@example.com    切换账户 | 账户=other@example.com | 上一账�
 DEBUG other@example.com    上游尝试完成 | 第 2 次 | 状态=200 | traceId=5f0c2a7d9b1e4c33 | 耗时=812ms
 INFO  other@example.com    工具调用完成 | 状态=200 | 耗时=3.11s | 账户=other@example.com | 模型=gpt-oss-120b-medium | 上游模型=gpt-oss-120b-medium | 输入=31327 | 缓存=10219 | 思考=96 | 回复=253
 ```
+
+生成请求在选号出站前先做本地检查（删拒绝句与各风控关卡），检查结束写一条 DEBUG，同一组耗时写入账本的 `check_timing`：
+
+```text
+DEBUG request              本地检查完成 | 删句=2.8ms | 预处理=6.2ms | 成人内容检测=12.1ms | 硬正则=289µs | 合计=24.4ms
+```
+
+- 依次列出耗时大于 0 的阶段与合计：`删句`、`预处理`、`等锁`（等待风控引擎锁）、`蒸馏检测`、`成人内容检测`、`硬正则`、`拒答缓存`、`客户端识别`；被风控拦下的请求同样写出，其后各关不计
+- 这条不是 `request.progress`，不作为进行中请求的当前阶段
 
 开始事件：
 
@@ -334,9 +344,12 @@ INFO  account@example.com  事件流恢复 | 模型=gemini-3.8-flash-high | 停�
 | `cost_usd` | 估算美元费用，模型没有单价时为 `null` |
 | `error` | 错误摘要 |
 | `attempts` | 全部上游尝试 |
+| `intercept` | 风控判定 `{"kind": …, "by": …}`：`block`（前置拦截）、`shadow`（观察模式命中）、`pass`（放行，`by` 为 `clean` 或 `unchecked`）、`upstream_refusal`（上游拒答）；没有判定的记录为空串 |
+| `check_timing` | 出站前本地检查各阶段的耗时（微秒）JSON，键为 `scan`、`prepare`、`wait`、`distill`、`nsfw`、`hard`、`refusal`、`client`、`total`，耗时为 0 的阶段省略；不经生成的请求与升级前的记录为空串 |
 
 - `api_key` 保留前 `min(3, n/4)` 与后 `min(4, n/4)` 个字节，中间为 `…`（n 为 key 的字节数，整数除法），未配置 key 时为空串
 - `first_output_ms` 中，函数调用在该次上游尝试结束时交出，非流式请求在生成结束时交出
+- `check_timing` 的 `total` 从开始删拒绝句计到各关检查结束，已包含在 `queue_ms` 里；`wait` 是并发请求等待风控引擎锁的时间，其余键依次是文本预处理与第 2 至 6 关
 - `prompt_tier` 记录请求开始时 `SYSTEM_PROMPT` 的设置值；图像生成、语音转写、Live 与 Tab 补全只套用各自的上游格式，该列记下当时的配置
 
 | 请求 | `request_type` | `cascade_id` | `step_index` |
@@ -521,7 +534,7 @@ CREATE TABLE IF NOT EXISTS requests (
  duration_ms INTEGER NOT NULL, first_event_ms INTEGER NOT NULL, queue_ms INTEGER NOT NULL,
  input_tokens INTEGER NOT NULL, cached_tokens INTEGER NOT NULL, reasoning_tokens INTEGER NOT NULL, reply_tokens INTEGER NOT NULL,
  tool_calls INTEGER NOT NULL, cost_usd REAL, error TEXT NOT NULL, attempts TEXT NOT NULL,
- first_output_ms INTEGER NOT NULL DEFAULT 0);
+ first_output_ms INTEGER NOT NULL DEFAULT 0, intercept TEXT NOT NULL DEFAULT '', check_timing TEXT NOT NULL DEFAULT '');
 CREATE INDEX IF NOT EXISTS requests_time ON requests(time);
 CREATE INDEX IF NOT EXISTS requests_model_time ON requests(model, time);
 CREATE INDEX IF NOT EXISTS requests_account_time ON requests(account, time);
@@ -595,12 +608,22 @@ CREATE INDEX IF NOT EXISTS logs_request_id ON logs(request_id);
 
 `GET /api/quota/snapshots` 返回范围内的额度快照，按 `time` 升序，同一时刻按写入顺序。账户每次读取额度摘要时，每个额度桶写一条快照，字段为 `time`、`account`、`bucket_id`、`window`、`remaining_fraction` 与 `reset_time`（无值时省略）。
 
+`GET /api/intercept/latency?range=today|7d|30d` 汇总该时间范围内出站前本地检查的耗时，只统计 `check_timing` 非空的请求（时间范围同风控页，`today` 为本地零点起）：
+
+| 字段 | 内容 |
+| --- | --- |
+| `since`、`until`、`bucket_seconds` | 统计范围与分桶秒数：当天 5 分钟，近 7 天 30 分钟，近 30 天 3 小时 |
+| `requests` | 有耗时记录的请求数 |
+| `avg_ms`、`p50_ms`、`p95_ms`、`max_ms` | 检查总耗时的平均、中位数、P95 与最大值（毫秒），分位数按最近秩法 |
+| `stages` | 各阶段的 `stage`、`avg_ms`、`max_ms`，按执行顺序；最大耗时不足 10 微秒的阶段不列出 |
+| `buckets` | 按时间分桶的走势，`at` 为桶的起点，其余字段同上；首尾是有记录的时段，其间没有请求的桶 `requests` 为 0 |
+
 `GET /api/usage/records.csv` 使用与记录页相同的范围、筛选与排序，导出全部符合条件的记录（忽略 `limit` 与 `cursor`）：
 
 - `GET` 返回 `Content-Type: text/csv; charset=utf-8` 正文；`POST` 写入请求体 `dir` 指定的文件夹，文件名见 [开发文档](development.md) “用量与记录查询”
-- 开头为 UTF-8 BOM，首行为列名，列与顺序同 `requests` 表（`id` 到 `first_output_ms` 共 36 列）
+- 开头为 UTF-8 BOM，首行为列名，列与顺序同 `requests` 表（`id` 到 `check_timing` 共 38 列）
 - 由 Go `encoding/csv` 写出：逗号分隔，含逗号、双引号、换行或以空白开头的值加双引号，内部双引号写两次，行尾为 LF
-- 值格式：`time` 为精确到毫秒的 UTC RFC 3339 文本；`stream` 为 `true` 或 `false`；`cost_usd` 为 `null` 时留空，否则为最短十进制表示（无指数）；`attempts` 为 JSON 数组
+- 值格式：`time` 为精确到毫秒的 UTC RFC 3339 文本；`stream` 为 `true` 或 `false`；`cost_usd` 为 `null` 时留空，否则为最短十进制表示（无指数）；`attempts` 为 JSON 数组，`intercept` 与 `check_timing` 为 JSON 对象
 - 公式防注入：以 `=`、`+`、`-`、`@`、制表符或回车开头的文本前加单引号 `'`，适用于 `client_request_id`、`response_id`、`path`、`api_key`、`user_agent`、`model`、`upstream_model`、`model_version`、`request_type`、`cascade_id`、`account`、`error_code`、`error`
 
 ### 用量报告

@@ -167,11 +167,13 @@ func (s *Service) model(request antigravity.GenerateRequest) (antigravity.Catalo
 // Generate 按模型、会话与账户池完成一次对话、图像、转写或 Tab 补全生成
 // 模型分流、账户选择、换号、备用请求与超时规则见 docs/development.md“选择账户”与“失败与换号”
 func (s *Service) Generate(ctx context.Context, request antigravity.GenerateRequest) (<-chan antigravity.Event, error) {
+	checkStarted := time.Now()
 	request.System = dropBilling(request.System)
 	device := intercept.DeviceFrom(ctx).WithExplicit(request.ClientDevice)
 	sanitizedSystem, sanitizedContents, recognized := prompt.Scan(request.System, request.Contents)
+	scanUS := time.Since(checkStarted).Microseconds()
 	hasTools := len(request.Tools.Functions) > 0 || len(request.Tools.GoogleSearch) > 0 || request.Tools.Search != nil
-	prepared, err := s.intercept.Check(intercept.CheckInput{
+	prepared, timing, err := s.intercept.CheckTimed(intercept.CheckInput{
 		Device:            device,
 		Model:             request.Model,
 		ClientPrompt:      &intercept.ClientPrompt{System: request.System, Recognized: recognized},
@@ -182,6 +184,18 @@ func (s *Service) Generate(ctx context.Context, request antigravity.GenerateRequ
 		ThinkingBudget:    request.Config.ThinkingBudget,
 		ReasoningEffort:   request.Config.ReasoningEffort,
 		HasTools:          hasTools,
+	})
+	// 被风控拦下的请求同样记下各关耗时，写入账本的记录以完成时间为准
+	requestdb.TraceFrom(ctx).SetCheck(requestdb.CheckTiming{
+		Scan:    scanUS,
+		Prepare: timing.Prepare,
+		Wait:    timing.Wait,
+		Distill: timing.Distill,
+		NSFW:    timing.NSFW,
+		Hard:    timing.Hard,
+		Refusal: timing.Refusal,
+		Client:  timing.Client,
+		Total:   time.Since(checkStarted).Microseconds(),
 	})
 	if err != nil {
 		return nil, err

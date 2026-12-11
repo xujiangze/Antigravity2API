@@ -80,22 +80,41 @@ function spaced(text: string, locale: Locale) {
   return locale === 'en' ? text : text.replace(/(\d)\s?([\u4e00-\u9fff])/g, '$1\u00a0$2')
 }
 
+// durationUnit 以指定单位输出一个时长，英文用窄缩写
+function durationUnit(locale: Locale, value: number, name: string, digits: number) {
+  return spaced(
+    numberFormat(locale, {
+      style: 'unit',
+      unit: name,
+      unitDisplay: locale === 'en' ? 'narrow' : 'short',
+      maximumFractionDigits: digits,
+    }).format(value),
+    locale,
+  )
+}
+
 // formatDuration 把毫秒输出为毫秒、秒、分钟、小时中最合适的单位，英文用 ms、s、m、h 缩写
 export function formatDuration(ms: number, locale: Locale) {
   const unit = (value: number, name: string, digits: number) =>
-    spaced(
-      numberFormat(locale, {
-        style: 'unit',
-        unit: name,
-        unitDisplay: locale === 'en' ? 'narrow' : 'short',
-        maximumFractionDigits: digits,
-      }).format(value),
-      locale,
-    )
+    durationUnit(locale, value, name, digits)
   if (ms < 1000) return unit(Math.round(ms), 'millisecond', 0)
   if (ms < 60_000) return unit(ms / 1000, 'second', ms < 10_000 ? 2 : 1)
   if (ms < 3_600_000) return unit(ms / 60_000, 'minute', 1)
   return unit(ms / 3_600_000, 'hour', 1)
+}
+
+// formatLatency 同 formatDuration，但保留小数：不足 1 毫秒输出微秒，不足 10 毫秒保留一位小数
+export function formatLatency(ms: number, locale: Locale) {
+  if (ms > 0 && ms < 1) return durationUnit(locale, Math.round(ms * 1000), 'microsecond', 0)
+  if (ms < 10) return durationUnit(locale, ms, 'millisecond', 1)
+  return formatDuration(ms, locale)
+}
+
+// niceCeil 返回不小于 value 的 1、2、2.5、5 乘 10 的整数次幂，作为图表纵轴上限
+export function niceCeil(value: number) {
+  if (value <= 1) return 1
+  const power = 10 ** Math.floor(Math.log10(value))
+  return ([1, 2, 2.5, 5, 10].find((step) => value <= step * power) ?? 10) * power
 }
 
 // formatSpan 把秒数输出为天、小时、分钟或秒中最长的整单位，单位写出全称，如“30 天”“36 小时”“30 days”

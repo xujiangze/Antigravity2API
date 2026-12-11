@@ -69,11 +69,12 @@ type RuleHit struct {
 }
 
 type compiledHardRule struct {
-	category string
-	scope    string
-	action   string
-	source   string
-	pattern  *regexp.Regexp
+	category  string
+	scope     string
+	action    string
+	source    string
+	pattern   *regexp.Regexp
+	prefilter prefilter
 }
 
 type compiledHardRegex struct {
@@ -225,11 +226,12 @@ func ValidateAndNormalizeHardRegex(cfg HardRegexConfig) (*compiledHardRegex, err
 			return nil, err
 		}
 		compiled.rules = append(compiled.rules, compiledHardRule{
-			category: rule.Category,
-			scope:    rule.Scope,
-			action:   rule.Action,
-			source:   rule.Pattern,
-			pattern:  re,
+			category:  rule.Category,
+			scope:     rule.Scope,
+			action:    rule.Action,
+			source:    rule.Pattern,
+			pattern:   re,
+			prefilter: newPrefilter(rule.Pattern),
 		})
 	}
 	return compiled, nil
@@ -256,17 +258,26 @@ func (c *compiledHardRegex) prepareOptions() PrepareOptions {
 	}
 }
 
-// Match 扫描 PreparedPrompt，返回首个命中的硬正则规则
+// turnLimit 返回成人内容检测的 user 轮扫描范围，0 表示全部
+func (c *compiledNSFW) turnLimit() int {
+	if c == nil {
+		return 0
+	}
+	return c.cfg.UserTurns
+}
+
+// Match 扫描 PreparedPrompt，返回首个命中的硬正则规则；必要的字面量都不出现的文本不运行正则
 func (c *compiledHardRegex) Match(prompt PreparedPrompt) *RuleHit {
 	if c == nil || !c.cfg.Enabled {
 		return nil
 	}
+	user, system := targetOf(prompt.UserScan), targetOf(prompt.SystemScan)
 	for _, rule := range c.rules {
-		for _, target := range targetsForScope(rule.scope, prompt.UserScan, prompt.SystemScan) {
-			if target == "" {
+		for _, target := range targetsForScope(rule.scope, user, system) {
+			if target.text == "" || !rule.prefilter.mayMatch(target.search) {
 				continue
 			}
-			if found := rule.pattern.FindString(target); found != "" {
+			if found := rule.pattern.FindString(target.text); found != "" {
 				return &RuleHit{
 					Category: rule.category,
 					Action:   rule.action,
