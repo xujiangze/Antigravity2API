@@ -168,15 +168,27 @@ func (s *Service) model(request antigravity.GenerateRequest) (antigravity.Catalo
 // 模型分流、账户选择、换号、备用请求与超时规则见 docs/development.md“选择账户”与“失败与换号”
 func (s *Service) Generate(ctx context.Context, request antigravity.GenerateRequest) (<-chan antigravity.Event, error) {
 	checkStarted := time.Now()
-	request.System = dropBilling(request.System)
 	device := intercept.DeviceFrom(ctx).WithExplicit(request.ClientDevice)
-	sanitizedSystem, sanitizedContents, recognized := prompt.Scan(request.System, request.Contents)
-	scanUS := time.Since(checkStarted).Microseconds()
+	// 客户端准入在提示词处理与分配账户之前执行：只看本次请求提交的原始系统级身份文本
+	var admissionUS int64
+	admitted := true
+	if !request.Internal {
+		at := time.Now()
+		var err error
+		admitted, err = s.intercept.Admit(time.Now().UTC(), device, request.Model, request.ClientIdentity)
+		admissionUS = time.Since(at).Microseconds()
+		if err != nil {
+			requestdb.TraceFrom(ctx).SetCheck(requestdb.CheckTiming{Client: admissionUS, Total: time.Since(checkStarted).Microseconds()})
+			return nil, err
+		}
+	}
+	request.System = dropBilling(request.System)
+	sanitizedSystem, sanitizedContents, _ := prompt.Scan(request.System, request.Contents)
+	scanUS := time.Since(checkStarted).Microseconds() - admissionUS
 	hasTools := len(request.Tools.Functions) > 0 || len(request.Tools.GoogleSearch) > 0 || request.Tools.Search != nil
 	prepared, timing, err := s.intercept.CheckTimed(intercept.CheckInput{
 		Device:            device,
 		Model:             request.Model,
-		ClientPrompt:      &intercept.ClientPrompt{System: request.System, Recognized: recognized},
 		SanitizedSystem:   sanitizedSystem,
 		SanitizedContents: sanitizedContents,
 		Suffix:            request.Suffix,
@@ -194,14 +206,20 @@ func (s *Service) Generate(ctx context.Context, request antigravity.GenerateRequ
 		NSFW:    timing.NSFW,
 		Hard:    timing.Hard,
 		Refusal: timing.Refusal,
-		Client:  timing.Client,
+		Client:  admissionUS,
 		Total:   time.Since(checkStarted).Microseconds(),
 	})
 	if err != nil {
 		return nil, err
 	}
 	trace := requestdb.TraceFrom(ctx)
-	if prepared.Shadow != nil {
+	if !admitted {
+		trace.SetIntercept(requestdb.InterceptVerdict{
+			Kind:    "shadow",
+			By:      intercept.GateClientPrompt,
+			Keyword: "unrecognized",
+		})
+	} else if prepared.Shadow != nil {
 		trace.SetIntercept(requestdb.InterceptVerdict{
 			Kind:    "shadow",
 			By:      prepared.Shadow.Gate,

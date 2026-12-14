@@ -24,6 +24,7 @@ import (
 	"github.com/oov/audio/resampler"
 
 	"github.com/Mag1cFall/Antigravity2API/internal/antigravity"
+	"github.com/Mag1cFall/Antigravity2API/internal/intercept"
 	"github.com/Mag1cFall/Antigravity2API/internal/requestdb"
 )
 
@@ -185,13 +186,17 @@ func (s *server) serveLive(ctx context.Context, conn *websocket.Conn, live antig
 		return invalidLive("setup.model is required")
 	}
 	requestdb.TraceFrom(ctx).SetRequest(true, model)
-	session, err := live.OpenLive(ctx, antigravity.LiveRequest{Model: model, Setup: func(catalog antigravity.CatalogModel) ([][]byte, error) {
+	session, err := live.OpenLive(ctx, antigravity.LiveRequest{Model: model, System: liveSystemText(setup.SystemInstruction), Setup: func(catalog antigravity.CatalogModel) ([][]byte, error) {
 		if catalog.Kind == antigravity.KindTranscription {
 			return transcriptionSetup(first.Setup, catalog)
 		}
 		return voiceSetup(setup, catalog)
 	}})
 	if err != nil {
+		var blocked *intercept.BlockedError
+		if errors.As(err, &blocked) {
+			return &liveError{code: websocket.StatusPolicyViolation, message: publicReason(err), cause: err}
+		}
 		var local httpStatusError
 		if errors.As(err, &local) && local.HTTPStatus() == http.StatusBadRequest {
 			return &liveError{code: websocket.StatusInvalidFramePayloadData, message: publicReason(err), cause: err}
@@ -212,6 +217,28 @@ func (s *server) serveLive(ctx context.Context, conn *websocket.Conn, live antig
 		cause = serveTranscription(ctx, conn, session)
 	}
 	return cause
+}
+
+// liveSystemText 提取 setup.systemInstruction 的文本，作为客户端准入的原始身份声明
+func liveSystemText(content *geminiContent) string {
+	if content == nil {
+		return ""
+	}
+	parts, _, err := mapGeminiParts(content.Parts)
+	if err != nil {
+		return ""
+	}
+	var text strings.Builder
+	for _, part := range parts {
+		if part.Text == "" || part.Thought {
+			continue
+		}
+		if text.Len() > 0 {
+			text.WriteByte('\n')
+		}
+		text.WriteString(part.Text)
+	}
+	return text.String()
 }
 
 // transcriptionSetup 把公开 setup 的模型换成目录条目后编码为上游 setup

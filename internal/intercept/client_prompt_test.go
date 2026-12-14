@@ -3,54 +3,41 @@ package intercept
 import (
 	"errors"
 	"net/http"
+	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 	"time"
 	"unicode/utf8"
-
-	"github.com/Mag1cFall/Antigravity2API/internal/prompt"
-	"github.com/Mag1cFall/Antigravity2API/rules"
 )
 
-// usePromptRules 让测试期间生效的拒绝句规则为内置列表加 texts，测试结束后恢复为内置列表
-func usePromptRules(t *testing.T, texts ...string) {
-	t.Helper()
-	merged, err := prompt.ParseRejected(append([]string{string(rules.Rejected)}, texts...)...)
-	if err != nil {
-		t.Fatal(err)
-	}
-	prompt.SetRejected(merged)
-	t.Cleanup(func() {
-		if builtin, err := prompt.ParseRejected(string(rules.Rejected)); err == nil {
-			prompt.SetRejected(builtin)
-		}
-	})
-}
-
-// clientPromptPolicy 返回客户端识别关取 mode 的默认策略
+// clientPromptPolicy 返回客户端准入取 mode 的默认策略
 func clientPromptPolicy(mode string) Policy {
 	policy := DefaultPolicy()
 	policy.ClientPrompt = mode
 	return policy
 }
 
-// clientPromptInput 返回带客户端系统提示的检查输入：recognized 是调用方算好的识别结果
-func clientPromptInput(system string, recognized bool) CheckInput {
-	return CheckInput{
-		Device:          ClientDevice{ID: "dev:kilo-user", Source: "explicit", Label: "kilo-user (10.0.0.8)"},
-		Model:           "gemini-4-pro",
-		ClientPrompt:    &ClientPrompt{System: system, Recognized: recognized},
-		SanitizedSystem: system,
-	}
+// admitInput 返回一次客户端准入使用的设备、模型与原始系统提示
+func admitInput(system string) (ClientDevice, string, string) {
+	return ClientDevice{ID: "dev:kilo-user", Source: "explicit", Label: "kilo-user (10.0.0.8)"}, "gemini-4-pro", system
 }
 
-// unknownKilo 与 unknownRoo 是两份没有被任何规则识别的客户端系统提示
+// admit 执行一次客户端准入
+func admit(engine *Engine, system string) (bool, error) {
+	device, model, text := admitInput(system)
+	return engine.Admit(time.Now().UTC(), device, model, text)
+}
+
+// unknownKilo 与 unknownRoo 是两份没有命中任何身份白名单的客户端系统提示
 const (
 	unknownKilo = "You are Kilo, a skilled engineer. Follow the plan."
 	unknownRoo  = "You are Roo, a skilled engineer with a big toolbelt."
 )
+
+// officialAgy 是出厂默认白名单覆盖的官方身份声明
+const officialAgy = "You are Antigravity, a powerful agentic AI assistant designed by the Google Deepmind team. You are working with a USER."
 
 func openClientPromptEngine(t *testing.T, policy Policy) *Engine {
 	t.Helper()
@@ -62,27 +49,26 @@ func openClientPromptEngine(t *testing.T, policy Policy) *Engine {
 	return engine
 }
 
-// TestClientPromptGateEnforce 验证拦截模式：被识别的系统提示放行且不留记录；未被识别的拦截、不出站、不计设备违规，并记入待审清单
-func TestClientPromptGateEnforce(t *testing.T) {
-	usePromptRules(t)
+// TestClientAdmissionEnforce 验证拦截模式：命中出厂默认身份即放行；未命中、空白的系统提示拦截、不出站、不计设备违规，并记入待审清单
+func TestClientAdmissionEnforce(t *testing.T) {
 	engine := openClientPromptEngine(t, clientPromptPolicy(ClientPromptEnforce))
 
-	if _, err := engine.Check(clientPromptInput("You are Cline, an AI coding agent. Be terse.", true)); err != nil {
-		t.Fatalf("被识别的系统提示应放行: %v", err)
+	if matched, err := admit(engine, officialAgy); !matched || err != nil {
+		t.Fatalf("官方身份声明应放行: matched=%t err=%v", matched, err)
 	}
 	for _, blank := range []string{"", "   \n\t"} {
-		if _, err := engine.Check(clientPromptInput(blank, false)); err != nil {
-			t.Fatalf("没有系统提示的请求应放行（%q）: %v", blank, err)
+		if _, err := admit(engine, blank); err == nil {
+			t.Fatalf("空白系统提示（%q）应被拦截", blank)
 		}
 	}
 	if items, total := engine.ListPromptMisses("", "", 50, 0); total != 0 || len(items) != 0 {
 		t.Fatalf("放行的请求不应进待审清单: %d %+v", total, items)
 	}
 
-	_, err := engine.Check(clientPromptInput(unknownKilo, false))
+	_, err := admit(engine, unknownKilo)
 	var blocked *BlockedError
 	if !errors.As(err, &blocked) || blocked.Kind != KindClientPrompt || blocked.Gate != GateClientPrompt || blocked.Keyword != "unrecognized" {
-		t.Fatalf("未被识别的系统提示应被第 6 关拦截: %v", err)
+		t.Fatalf("未获准的身份应被准入拦截: %v", err)
 	}
 	if blocked.HTTPStatus() != http.StatusBadRequest || blocked.ErrorPhase() != "intercept" || blocked.ErrorCode() != KindClientPrompt {
 		t.Fatalf("拦截的状态码、阶段或错误码不对: %d %s %s", blocked.HTTPStatus(), blocked.ErrorPhase(), blocked.ErrorCode())
@@ -90,19 +76,19 @@ func TestClientPromptGateEnforce(t *testing.T) {
 	if gate, keyword, _ := blocked.InterceptVerdict(); gate != GateClientPrompt || keyword != "unrecognized" {
 		t.Fatalf("拦截判定 = %s %s", gate, keyword)
 	}
-	if blocked.Error() != DefaultClientPromptMessage {
+	if blocked.Error() != DefaultClientPromptMessage || blocked.Error() != "客户端身份未获准，未发往上游" {
 		t.Fatalf("拦截文案 = %q", blocked.Error())
 	}
 	if active := engine.ListActiveDevices(50); len(active) != 0 {
-		t.Fatalf("客户端识别关不应记设备违规: %+v", active)
+		t.Fatalf("客户端准入不应记设备违规: %+v", active)
 	}
 
 	// 开头相同、只是末尾多了空白的系统提示算同一份，累加次数
-	if _, err := engine.Check(clientPromptInput(unknownKilo+"  \n", false)); err == nil {
-		t.Fatal("第二次未被识别的请求也应被拦截")
+	if _, err := admit(engine, unknownKilo+"  \n"); err == nil {
+		t.Fatal("第二次未获准的请求也应被拦截")
 	}
-	if _, err := engine.Check(clientPromptInput(unknownRoo, false)); err == nil {
-		t.Fatal("另一份未被识别的系统提示也应被拦截")
+	if _, err := admit(engine, unknownRoo); err == nil {
+		t.Fatal("另一份未获准的系统提示也应被拦截")
 	}
 	items, total := engine.ListPromptMisses("", "pending", 50, 0)
 	if total != 2 || len(items) != 2 {
@@ -125,33 +111,27 @@ func TestClientPromptGateEnforce(t *testing.T) {
 	}
 }
 
-// TestClientPromptGateObserve 验证仅记录模式：未被识别的请求照常放行并留观察标记，同时进待审清单
-func TestClientPromptGateObserve(t *testing.T) {
-	usePromptRules(t)
+// TestClientAdmissionObserve 验证仅记录模式：未获准的请求照常放行并进待审清单，命中白名单的请求直接放行
+func TestClientAdmissionObserve(t *testing.T) {
 	engine := openClientPromptEngine(t, clientPromptPolicy(ClientPromptObserve))
-	prepared, err := engine.Check(clientPromptInput(unknownKilo, false))
-	if err != nil {
-		t.Fatalf("仅记录模式不应拦截: %v", err)
-	}
-	if prepared.Shadow == nil || prepared.Shadow.Gate != GateClientPrompt || prepared.Shadow.Keyword != "unrecognized" {
-		t.Fatalf("仅记录模式应留客户端识别的观察标记: %+v", prepared.Shadow)
+	if matched, err := admit(engine, unknownKilo); matched || err != nil {
+		t.Fatalf("仅记录模式不应拦截: matched=%t err=%v", matched, err)
 	}
 	items, total := engine.ListPromptMisses("", "", 50, 0)
 	if total != 1 || items[0].Observed != true {
 		t.Fatalf("待审清单 = %d %+v", total, items)
 	}
-	if prepared, err := engine.Check(clientPromptInput(unknownKilo+" v2", true)); err != nil || prepared.Shadow != nil {
-		t.Fatalf("被识别的系统提示应直接放行: %v %+v", err, prepared.Shadow)
+	if matched, err := admit(engine, officialAgy); !matched || err != nil {
+		t.Fatalf("命中白名单应直接放行: %v", err)
 	}
 }
 
-// TestClientPromptGateOffAndGlobalSwitch 验证关卡关闭时不拦也不记；风控总开关关闭时前五关跳过，客户端识别照常执行
-func TestClientPromptGateOffAndGlobalSwitch(t *testing.T) {
-	usePromptRules(t)
+// TestClientAdmissionOffAndGlobalSwitch 验证模式关闭时不拦也不记；风控总开关关闭时准入照常执行
+func TestClientAdmissionOffAndGlobalSwitch(t *testing.T) {
 	for _, mode := range []string{ClientPromptOff, ""} {
 		engine := openClientPromptEngine(t, clientPromptPolicy(mode))
-		if prepared, err := engine.Check(clientPromptInput(unknownKilo, false)); err != nil || prepared.Shadow != nil {
-			t.Fatalf("模式 %q 不应拦截也不应留标记: %v %+v", mode, err, prepared.Shadow)
+		if matched, err := admit(engine, unknownKilo); !matched || err != nil {
+			t.Fatalf("模式 %q 不应拦截: %v", mode, err)
 		}
 		if overview := engine.Overview(); overview.ClientPromptMode != ClientPromptOff {
 			t.Fatalf("模式 %q 的总览应显示 off: %q", mode, overview.ClientPromptMode)
@@ -161,50 +141,54 @@ func TestClientPromptGateOffAndGlobalSwitch(t *testing.T) {
 		}
 	}
 
-	off := clientPromptPolicy(ClientPromptEnforce)
-	off.Enabled = false
-	engine := openClientPromptEngine(t, off)
-	engine.Configure(off)
-	if _, err := engine.Check(clientPromptInput("You are Cline, an AI coding agent. Be terse.", true)); err != nil {
-		t.Fatalf("总开关关闭时被识别的系统提示应放行: %v", err)
+	global := clientPromptPolicy(ClientPromptEnforce)
+	global.Enabled = false
+	engine := openClientPromptEngine(t, global)
+	engine.Configure(global)
+	if matched, err := admit(engine, officialAgy); !matched || err != nil {
+		t.Fatalf("总开关关闭时命中白名单应放行: %v", err)
 	}
-	_, err := engine.Check(clientPromptInput(unknownKilo, false))
-	var blocked *BlockedError
-	if !errors.As(err, &blocked) || blocked.Kind != KindClientPrompt {
-		t.Fatalf("总开关关闭时客户端识别仍应拦截: %v", err)
+	if _, err := admit(engine, unknownKilo); err == nil {
+		t.Fatal("总开关关闭时准入仍应拦截")
 	}
 	if _, total := engine.ListPromptMisses("", "", 50, 0); total != 1 {
 		t.Fatalf("待审清单应有 1 条: %d", total)
 	}
 }
 
-// TestClientPromptGateRunsLast 验证前五关先拦截的请求不再进入客户端识别关，也不进待审清单
-func TestClientPromptGateRunsLast(t *testing.T) {
-	usePromptRules(t)
+// TestClientAdmissionSeparatedFromCleaningRules 验证删句规则与身份准入互不影响：命中删句规则不授予准入，删句规则变化也不改变准入结论
+func TestClientAdmissionSeparatedFromCleaningRules(t *testing.T) {
 	engine := openClientPromptEngine(t, clientPromptPolicy(ClientPromptEnforce))
-	if _, err := engine.BanDevice("dev:banned", "test", ""); err != nil {
+	// 默认自定义删句规则本来就含 "You are Cline, an AI coding agent" 一类身份句，但它不是获准身份
+	if _, err := admit(engine, "You are Cline, an AI coding agent. Be terse."); err == nil {
+		t.Fatal("命中删句规则不等于获准身份")
+	}
+	if _, err := engine.SaveClientIdentities([]ClientIdentity{{Name: "Kilo", Sentence: "You are Kilo, a skilled engineer."}}); err != nil {
 		t.Fatal(err)
 	}
-	input := clientPromptInput(unknownKilo, false)
-	input.Device = ClientDevice{ID: "dev:banned", Source: "explicit"}
-	_, err := engine.Check(input)
-	var blocked *BlockedError
-	if !errors.As(err, &blocked) || blocked.Gate != GateDevice {
-		t.Fatalf("已封设备应先被第 1 关拦截: %v", err)
+	if matched, err := admit(engine, unknownKilo); !matched || err != nil {
+		t.Fatalf("保存身份后应获准: %v", err)
 	}
-	if _, total := engine.ListPromptMisses("", "", 50, 0); total != 0 {
-		t.Fatalf("被前五关拦截的请求不应进待审清单: %d", total)
+	// 清空白名单后全部拒绝，不恢复默认
+	if _, err := engine.SaveClientIdentities(nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := admit(engine, officialAgy); err == nil {
+		t.Fatal("清空白名单后官方身份也不应获准")
+	}
+	view := engine.GetClientIdentities()
+	if !view.Customized || len(view.Identities) != 0 {
+		t.Fatalf("清空后的视图 = %+v", view)
 	}
 }
 
-// TestClientPromptDryRun 验证试跑检测的客户端识别步骤：不写待审清单，结论随模式与规则变化
-func TestClientPromptDryRun(t *testing.T) {
-	usePromptRules(t, "[system]\nYou are ZCode, an interactive agent")
+// TestClientAdmissionDryRun 验证试跑检测的客户端准入步骤：不写待审清单，结论随模式与白名单变化
+func TestClientAdmissionDryRun(t *testing.T) {
 	engine := openClientPromptEngine(t, clientPromptPolicy(ClientPromptEnforce))
 
-	result := engine.Test(TestInput{Model: "gemini-4-pro", System: "You are ZCode, an interactive agent. Be brief.", User: "hi"})
+	result := engine.Test(TestInput{Model: "gemini-4-pro", System: officialAgy, User: "hi"})
 	if result.Blocked || result.Shadow || len(result.Steps) != 6 {
-		t.Fatalf("被识别的系统提示应通过: %+v", result)
+		t.Fatalf("命中白名单的系统提示应通过: %+v", result)
 	}
 	if step := result.Steps[5]; step.Gate != GateClientPrompt || step.Status != "passed" {
 		t.Fatalf("第 6 步 = %+v", step)
@@ -212,7 +196,7 @@ func TestClientPromptDryRun(t *testing.T) {
 
 	result = engine.Test(TestInput{Model: "gemini-4-pro", System: unknownKilo, User: "hi"})
 	if !result.Blocked || result.Gate != GateClientPrompt || result.HTTPStatus != http.StatusBadRequest || result.Message != DefaultClientPromptMessage {
-		t.Fatalf("未被识别的系统提示应被拦截: %+v", result)
+		t.Fatalf("未获准的系统提示应被拦截: %+v", result)
 	}
 	if step := result.Steps[5]; step.Gate != GateClientPrompt || step.Status != "blocked" || step.Keyword != "unrecognized" {
 		t.Fatalf("第 6 步 = %+v", step)
@@ -233,7 +217,7 @@ func TestClientPromptDryRun(t *testing.T) {
 		t.Fatalf("关卡关闭时第 6 步应跳过: %+v", result.Steps)
 	}
 
-	// 总开关关闭时前五步标为跳过并注明原因，第 6 步照常给结论
+	// 总开关关闭时前五步标为跳过并注明原因，准入照常给结论
 	global := clientPromptPolicy(ClientPromptEnforce)
 	global.Enabled = false
 	_ = engine.Configure(global)
@@ -242,9 +226,9 @@ func TestClientPromptDryRun(t *testing.T) {
 		t.Fatalf("总开关关闭时的试跑 = %+v", result)
 	}
 
-	// 没有系统提示时试跑通过
-	if result := engine.Test(TestInput{Model: "gemini-4-pro", User: "hi"}); result.Blocked || result.Steps[5].Status != "skipped" {
-		t.Fatalf("没有系统提示时第 6 步应跳过: %+v", result.Steps)
+	// 没有系统提示时同样不能获准
+	if result := engine.Test(TestInput{Model: "gemini-4-pro", User: "hi"}); !result.Blocked || result.Gate != GateClientPrompt {
+		t.Fatalf("没有系统提示时准入应拦截: %+v", result)
 	}
 }
 
@@ -260,12 +244,11 @@ func waitPromptMisses(t *testing.T, engine *Engine) {
 	}
 }
 
-// TestPromptMissesListRecheckAndCleanup 验证待审清单的检索、规则变化后的后台重算、单条读取、删除与清空
+// TestPromptMissesListRecheckAndCleanup 验证待审清单的检索、白名单变化后的后台重算、单条读取、删除与清空
 func TestPromptMissesListRecheckAndCleanup(t *testing.T) {
-	usePromptRules(t)
 	engine := openClientPromptEngine(t, clientPromptPolicy(ClientPromptEnforce))
 	for _, system := range []string{unknownKilo, unknownRoo} {
-		if _, err := engine.Check(clientPromptInput(system, false)); err == nil {
+		if _, err := admit(engine, system); err == nil {
 			t.Fatalf("%q 应被拦截", system)
 		}
 	}
@@ -287,8 +270,10 @@ func TestPromptMissesListRecheckAndCleanup(t *testing.T) {
 		t.Fatalf("分页 = %d", total)
 	}
 
-	// 规则变化后：重算在后台进行，结束后 Kilo 已可识别，Roo 仍未识别
-	usePromptRules(t, "[system]\nYou are Kilo, a skilled engineer")
+	// 白名单变化后：重算在后台进行，结束后 Kilo 已可识别，Roo 仍未识别
+	if _, err := engine.SaveClientIdentities([]ClientIdentity{{Name: "Kilo", Sentence: "You are Kilo, a skilled engineer"}}); err != nil {
+		t.Fatal(err)
+	}
 	engine.ListPromptMisses("", "", 50, 0)
 	waitPromptMisses(t, engine)
 	if pending, total := engine.ListPromptMisses("", "pending", 50, 0); total != 1 || pending[0].Preview != unknownRoo {
@@ -325,38 +310,41 @@ func TestPromptMissesListRecheckAndCleanup(t *testing.T) {
 	}
 }
 
-// TestPromptMissesRecheckKeepsRuleChangeDuringRun 验证后台重算进行期间规则又变了：这次变化不会被丢掉，重算结束后识别结果按最后的规则
-// 把 GOMAXPROCS 固定为 1：测试协程让出之前后台重算跑不起来，规则变化一定落在重算进行期间
-func TestPromptMissesRecheckKeepsRuleChangeDuringRun(t *testing.T) {
+// TestPromptMissesRecheckKeepsWhitelistChangeDuringRun 验证后台重算进行期间白名单又变了：这次变化不会被丢掉，重算结束后按最后的白名单
+// 把 GOMAXPROCS 固定为 1：测试协程让出之前后台重算跑不起来，白名单变化一定落在重算进行期间
+func TestPromptMissesRecheckKeepsWhitelistChangeDuringRun(t *testing.T) {
 	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(1))
-	usePromptRules(t)
 	engine := openClientPromptEngine(t, clientPromptPolicy(ClientPromptEnforce))
-	if _, err := engine.Check(clientPromptInput(unknownKilo, false)); err == nil {
-		t.Fatal("未被识别的系统提示应被拦截")
+	if _, err := admit(engine, unknownKilo); err == nil {
+		t.Fatal("未获准的系统提示应被拦截")
 	}
 	engine.ListPromptMisses("", "", 50, 0)
 	if !engine.PromptMissesRefreshing() {
 		t.Fatal("读取清单后应在后台重算")
 	}
-	// 第一次重算还没跑，规则变了：Kilo 已能识别
-	usePromptRules(t, "[system]\nYou are Kilo, a skilled engineer")
+	// 第一次重算还没跑，白名单变了：Kilo 已获准
+	if _, err := engine.SaveClientIdentities([]ClientIdentity{{Name: "Kilo", Sentence: "You are Kilo, a skilled engineer"}}); err != nil {
+		t.Fatal(err)
+	}
 	engine.ListPromptMisses("", "", 50, 0)
 	waitPromptMisses(t, engine)
 	if _, total := engine.ListPromptMisses("", "recognized", 50, 0); total != 1 {
-		t.Fatalf("重算期间到达的规则变化不应丢失，重算结束后 Kilo 应已能识别: %d", total)
+		t.Fatalf("重算期间到达的白名单变化不应丢失，重算结束后 Kilo 应已能识别: %d", total)
 	}
 }
 
-// TestPromptMissesPersist 验证待审清单落盘，重新打开后仍在，并按当前规则重算识别结果
+// TestPromptMissesPersist 验证待审清单与身份白名单落盘，重新打开后仍在
 func TestPromptMissesPersist(t *testing.T) {
-	usePromptRules(t, "[system]\nYou are Kilo, a skilled engineer")
 	path := filepath.Join(t.TempDir(), "intercept.db")
 	engine, err := Open(path, clientPromptPolicy(ClientPromptEnforce))
 	if err != nil {
 		t.Fatalf("Open failed: %v", err)
 	}
-	if _, err := engine.Check(clientPromptInput(unknownKilo, false)); !errors.As(err, new(*BlockedError)) {
+	if _, err := admit(engine, unknownKilo); !errors.As(err, new(*BlockedError)) {
 		t.Fatalf("应被拦截: %v", err)
+	}
+	if _, err := engine.SaveClientIdentities([]ClientIdentity{{Name: "Kilo", Sentence: "You are Kilo, a skilled engineer"}}); err != nil {
+		t.Fatal(err)
 	}
 	_ = engine.Close()
 
@@ -371,13 +359,49 @@ func TestPromptMissesPersist(t *testing.T) {
 	}
 	waitPromptMisses(t, reopened)
 	if _, total := reopened.ListPromptMisses("", "recognized", 50, 0); total != 1 {
-		t.Fatalf("当前规则已能识别 Kilo，重算后应计入已能识别: %d", total)
+		t.Fatalf("白名单已能识别 Kilo，重算后应计入已能识别: %d", total)
+	}
+	if matched, err := admit(reopened, unknownKilo); !matched || err != nil {
+		t.Fatalf("重新打开后白名单应继续生效: %v", err)
+	}
+	if view := reopened.GetClientIdentities(); !view.Customized || len(view.Identities) != 1 || view.Identities[0].Name != "Kilo" {
+		t.Fatalf("重新打开后的白名单 = %+v", view)
+	}
+}
+
+// TestClientIdentitiesFileSemantics 验证白名单文件：首次使用出厂默认、保存后以文件为准、显式空列表保持为空
+func TestClientIdentitiesFileSemantics(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "intercept.db")
+	engine, err := Open(path, clientPromptPolicy(ClientPromptEnforce))
+	if err != nil {
+		t.Fatal(err)
+	}
+	view := engine.GetClientIdentities()
+	if view.Customized || len(view.Identities) != len(BuiltinClientIdentities()) {
+		t.Fatalf("首次打开应使用出厂默认: %+v", view)
+	}
+	if _, err := engine.SaveClientIdentities([]ClientIdentity{}); err != nil {
+		t.Fatal(err)
+	}
+	_ = engine.Close()
+	if _, err := os.Stat(filepath.Join(filepath.Dir(path), ClientIdentitiesFile)); err != nil {
+		t.Fatalf("保存后应写出白名单文件: %v", err)
+	}
+	reopened, err := Open(path, clientPromptPolicy(ClientPromptEnforce))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	if view := reopened.GetClientIdentities(); !view.Customized || len(view.Identities) != 0 {
+		t.Fatalf("显式空名单不应回填默认: %+v", view)
+	}
+	if _, err := admit(reopened, officialAgy); err == nil {
+		t.Fatal("空名单下官方身份也不应获准")
 	}
 }
 
 // TestPromptMissFingerprintAndTruncation 验证指纹只取开头 2048 字节、超过上限的系统提示只保存开头
 func TestPromptMissFingerprintAndTruncation(t *testing.T) {
-	usePromptRules(t)
 	if promptMissFingerprint(strings.Repeat("a", 3000)) != promptMissFingerprint(strings.Repeat("a", 2048)) {
 		t.Fatal("开头 2048 字节相同的系统提示应有相同指纹")
 	}
@@ -387,7 +411,7 @@ func TestPromptMissFingerprintAndTruncation(t *testing.T) {
 	engine := openClientPromptEngine(t, clientPromptPolicy(ClientPromptEnforce))
 	long := strings.Repeat("字", maxMissPromptBytes/3+2) + "尾巴"
 	engine.mu.Lock()
-	engine.recordPromptMissLocked(time.Now().UTC(), clientPromptInput(long, false))
+	engine.recordAdmissionMissLocked(time.Now().UTC(), long, "gemini-4-pro", "kilo-user (10.0.0.8)")
 	engine.mu.Unlock()
 	miss, ok := engine.GetPromptMiss(promptMissFingerprint(long))
 	if !ok || len(miss.Text) > maxMissPromptBytes || len(miss.Text) < maxMissPromptBytes-utf8.UTFMax || !utf8.ValidString(miss.Text) || miss.Chars != len([]rune(long)) {

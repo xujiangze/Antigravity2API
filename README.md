@@ -30,7 +30,7 @@
   - 目录中的语音转写模型经官方语音输入通道转写音频；OpenAI 转写与翻译接口省略 `model` 时自动选用，Chat `input_audio` 与 Gemini 音频输入在选定转写模型时转写、选定其他模型时直接传入该模型
 - **文件**：OpenAI、Claude 与 Gemini 的 Files API 将文件保存在 `RUNTIME_DIR/files/`，请求中的文件引用在发送前内联
 - **系统提示档位**：全保留、中等、激进与自定义四档，控制官方系统提示与用户消息包装的保留程度；客户端自带的系统提示可下沉到首轮用户消息，使系统指令与官方客户端相同
-- **客户端识别**：带系统提示的请求必须命中上游拒绝句列表或自定义规则才发往上游，陌生客户端在本地拦下并进入待审清单，核对后一键放行
+- **客户端准入**：请求的原始系统提示必须命中客户端身份白名单中的完整身份句才进入后续处理，缺失或未命中在本地拒绝并进入待审清单，核对后可加入白名单；准入与提示词删句、位置调整互相独立
 - **多账户调度**：
   - 按账户优先级与 Gemini、Gemini Argon（账户含独立 Argon 周额度桶时）、第三方模型额度组调度，同级账户间轮换，同一会话固定在同一账户，指定模型可优先使用低套餐账户
   - 额度耗尽冷却至重置时间，限速、容量不足与服务端错误按原因冷却或换号；各账户额度定时刷新，账户页支持随时刷新全部或单个账户
@@ -320,7 +320,7 @@ wire_api = "responses"
 
 Google 会直接拒绝系统提示中含某些客户端身份句与说明文字的请求（返回 429）。服务在发送前删去匹配句子，规则列表位于 [`rules/rejected.txt`](rules/rejected.txt)，启动时与每小时自动更新；设置页显示列表版本与上次检查结果，支持“立即更新”与自定义规则（`REJECTED_RULES`，保存后下一次请求生效）。自定义规则默认预置 5 条常见客户端的身份句（`You are a helpful assistant`、Codex desktop、ZCode、Cline，以及含 `as an AI assistant` 的句子）；升级后 `.env` 中未设置 `REJECTED_RULES` 的部署同样生效，清空后保存即关闭。
 
-**客户端识别**（`INTERCEPT_CLIENT_PROMPT`，默认 `enforce`）：带系统提示的请求必须命中上游拒绝句列表或自定义规则中的至少一条，且命中文字超过 10 个字符，才发往上游。未被识别的在本地拦截（HTTP 400，不出站、不计设备违规），系统提示全文记入风控页第 6 关的待审清单，核对后可把其中一句加进自定义规则放行。`observe` 只记录不拦截，`off` 关闭；本关不受前置风控总开关影响。
+**客户端准入**（`INTERCEPT_CLIENT_PROMPT`，默认 `enforce`）：在提示词删句与分配账户之前，检查本次请求提交的原始系统提示（各协议的 system、developer、instructions 或 Live 的 `systemInstruction`）是否命中客户端身份白名单中的完整身份句；匹配忽略大小写并归一化空白。未命中、只有空白或缺失的请求在本地拒绝（HTTP 400，不出站、不计设备违规），系统提示记入风控页第 6 关的待审清单，核对后可把其中一句加入白名单。Responses 与 Interactions 的每次续接、Live 的每次建立与重连都要重新提交身份，不继承旧授权。白名单保存在 `RUNTIME_DIR/client-identities.json`，首次使用三条出厂 Antigravity 身份，可编辑删除；清空即表示没有任何客户端获准。`observe` 只记录不拦截，`off` 关闭；本关不受前置风控总开关影响，也与 `REJECTED_RULES` 的删句规则无关。
 
 ## 环境变量
 
@@ -338,7 +338,7 @@ Google 会直接拒绝系统提示中含某些客户端身份句与说明文字�
 | `SYSTEM_PROMPT_USER_TEMPLATE` | `custom` 档位用户消息模板，为空时原样发送 | `medium` 档用户包装 |
 | `CLIENT_SYSTEM_PROMPT` | 客户端系统提示的位置：`user` 放到首轮用户消息，`system` 接在官方段之后 | `user` |
 | `REJECTED_RULES` | 自定义拒绝句规则，与自动更新列表合并，语法见 `rules/rejected.txt` | 预置 5 条常见客户端身份句 |
-| `INTERCEPT_CLIENT_PROMPT` | 客户端识别：`enforce` 拦截未被识别的系统提示，`observe` 只记录，`off` 关闭 | `enforce` |
+| `INTERCEPT_CLIENT_PROMPT` | 客户端准入：`enforce` 拦截未获准的身份，`observe` 只记录，`off` 关闭 | `enforce` |
 | `MODEL_MAPPING` | 客户端模型名映射（`别名:模型 ID`，逗号分隔） | 空 |
 | `MEDIA_OUTPUT` | 生成媒体输出方式：`inline` 或 `url` | `inline` |
 | `MEDIA_BASE_URL` | 媒体链接使用的服务地址，如 `https://ai.example.com` | 空 |

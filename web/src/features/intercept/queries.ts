@@ -3,6 +3,9 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { invalidate, settingsDependents } from '@/app/sync'
 import type {
   CheckLatency,
+  ClientIdentitiesView,
+  ClientIdentity,
+  ClientIdentityTest,
   DeviceBan,
   DevicesResponse,
   DistillConfig,
@@ -240,6 +243,40 @@ export function useClearDeviceBans() {
     onSuccess: async () => {
       await client.invalidateQueries({ queryKey: interceptKey })
     },
+  })
+}
+
+// useClientIdentities 读取客户端身份白名单、出厂默认与准入模式
+export function useClientIdentities() {
+  return useQuery({
+    queryKey: [...interceptKey, 'client-identities'],
+    queryFn: () => api<ClientIdentitiesView>('/api/intercept/client-identities'),
+  })
+}
+
+// useSaveClientIdentities 保存并热更新客户端身份白名单，空列表表示没有任何身份获准
+export function useSaveClientIdentities() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (identities: ClientIdentity[]) =>
+      api<ClientIdentitiesView>('/api/intercept/client-identities', {
+        method: 'PUT',
+        json: { identities },
+      }),
+    onSuccess: async () => {
+      await client.invalidateQueries({ queryKey: interceptKey })
+    },
+  })
+}
+
+// useTestClientIdentities 用给定或当前白名单试匹配一段原始系统提示
+export function useTestClientIdentities() {
+  return useMutation({
+    mutationFn: (payload: { system: string; identities?: ClientIdentity[] }) =>
+      api<ClientIdentityTest>('/api/intercept/client-identities/test', {
+        method: 'POST',
+        json: payload,
+      }),
   })
 }
 

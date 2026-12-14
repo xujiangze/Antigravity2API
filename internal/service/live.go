@@ -26,6 +26,9 @@ var liveURLs = map[bool]string{
 // 401 时丢弃 token 在同一账户重试一次，其余失败按 fail 换号最多 accountLimit 个，不做限速等待与连接错误再试
 // 协议与双流流程见 docs/protocol.md“语音转写双向流”与“语音模式双向流”
 func (s *Service) OpenLive(ctx context.Context, request antigravity.LiveRequest) (*antigravity.LiveSession, error) {
+	if _, err := s.intercept.Admit(time.Now().UTC(), intercept.DeviceFrom(ctx), request.Model, request.System); err != nil {
+		return nil, err
+	}
 	if err := s.intercept.CheckDevice(intercept.DeviceFrom(ctx)); err != nil {
 		return nil, err
 	}

@@ -1,6 +1,5 @@
-import { Link as LinkIcon, Save, ScanSearch } from 'lucide-react'
+import { Save, ScanSearch } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { Link } from 'react-router'
 
 import { Tag } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -9,6 +8,7 @@ import { FormRow } from '@/components/ui/form-row'
 import { Segmented } from '@/components/ui/segmented'
 import { ErrorState, Loading } from '@/components/ui/states'
 import { toast } from '@/components/ui/toast'
+import { ClientIdentityEditor } from '@/features/intercept/ClientIdentityEditor'
 import { PromptMissesTab } from '@/features/intercept/PromptMissesTab'
 import { useSaveSettings, useSettings } from '@/features/settings/queries'
 import { errorMessage } from '@/lib/api'
@@ -128,18 +128,9 @@ export function ClientPromptGateSettings({
               ]}
             />
           </FormRow>
-          <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-foreground-muted">
-            {m.clientPromptRulesHint}
-            <Link
-              to="/settings/prompt"
-              className="inline-flex items-center gap-1 text-primary underline-offset-4 hover:underline"
-            >
-              <LinkIcon size={14} aria-hidden />
-              {m.clientPromptRulesLink}
-            </Link>
-          </p>
         </CardBody>
       </Card>
+      <ClientIdentityEditor />
       <PromptMissesTab />
     </div>
   )

@@ -374,12 +374,13 @@ func (request chatRequest) toGenerateRequest(id string) (antigravity.GenerateReq
 		return antigravity.GenerateRequest{}, err
 	}
 	return antigravity.GenerateRequest{
-		ID:       id,
-		Model:    request.Model,
-		System:   strings.Join(system, "\n"),
-		Contents: contents,
-		Config:   config,
-		Tools:    tools,
+		ID:             id,
+		Model:          request.Model,
+		System:         strings.Join(system, "\n"),
+		ClientIdentity: strings.Join(system, "\n"),
+		Contents:       contents,
+		Config:         config,
+		Tools:          tools,
 	}, nil
 }
 

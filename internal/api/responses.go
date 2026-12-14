@@ -918,12 +918,13 @@ func (request responsesRequest) toGenerateRequest(id string) (antigravity.Genera
 		}
 	}
 	return antigravity.GenerateRequest{
-		ID:       id,
-		Model:    request.Model,
-		System:   strings.Join(instructions, "\n"),
-		Contents: contents,
-		Config:   config,
-		Tools:    tools,
+		ID:             id,
+		Model:          request.Model,
+		System:         strings.Join(instructions, "\n"),
+		ClientIdentity: strings.Join(instructions, "\n"),
+		Contents:       contents,
+		Config:         config,
+		Tools:          tools,
 	}, inlineInstructions, nil
 }
 

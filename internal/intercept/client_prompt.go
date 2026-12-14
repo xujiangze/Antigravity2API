@@ -13,12 +13,12 @@ import (
 )
 
 const (
-	// KindClientPrompt 表示客户端系统提示未被规则识别
+	// KindClientPrompt 表示客户端身份未获准
 	KindClientPrompt = "client_prompt_unrecognized"
-	// clientPromptKeyword 是客户端识别关写入账本的命中词
+	// clientPromptKeyword 是客户端准入写入账本的命中词
 	clientPromptKeyword = "unrecognized"
-	// DefaultClientPromptMessage 是客户端系统提示未被识别时返回客户端的文案
-	DefaultClientPromptMessage = "客户端系统提示未被识别，已拦截，未发往上游"
+	// DefaultClientPromptMessage 是客户端身份未获准时返回客户端的文案
+	DefaultClientPromptMessage = "客户端身份未获准，未发往上游"
 
 	// ClientPromptOff 关闭客户端识别关
 	ClientPromptOff = "off"
@@ -52,21 +52,19 @@ CREATE TABLE IF NOT EXISTS prompt_misses (
 CREATE INDEX IF NOT EXISTS idx_prompt_misses_last_seen ON prompt_misses(last_seen_at DESC);
 `
 
-// ClientPrompt 是第 6 关客户端识别的输入：删句前的客户端系统提示，与它是否已被规则识别（条件见 prompt.Rejected 的 Recognized）
-// 识别要与删句共用同一次规则匹配，由调用方算好传入；只有空白时视为没有系统提示
+// ClientPrompt 是试跑检测与旧关卡收尾使用的客户端系统提示输入；身份准入由 Engine.Admit 对原始系统提示单独判定
 type ClientPrompt struct {
-	System     string
-	Recognized bool
+	System string
 }
 
-// PromptMiss 是待审清单中的一条：一份未被规则识别的客户端系统提示
+// PromptMiss 是待审清单中的一条：一份未获准的客户端系统提示
 type PromptMiss struct {
 	Fingerprint string `json:"fingerprint"`
 	// Preview 是系统提示开头的摘要，全文只在读取单条时返回
 	Preview string `json:"preview"`
 	// Chars 是系统提示的字符数
 	Chars int `json:"chars"`
-	// Recognized 表示按当前规则这份系统提示是否已能识别；规则变化后由后台重算，重算期间沿用旧结果
+	// Recognized 表示按当前身份白名单这份系统提示是否已能获准；白名单变化后由后台重算，重算期间沿用旧结果
 	Recognized bool   `json:"recognized"`
 	Observed   bool   `json:"observed"`
 	HitCount   int64  `json:"hit_count"`
@@ -77,7 +75,7 @@ type PromptMiss struct {
 	LastSeenAt time.Time `json:"last_seen_at"`
 	// Prompt 是系统提示全文，不随列表输出
 	Prompt string `json:"-"`
-	// digest 是 Recognized 所依据的规则摘要
+	// digest 是 Recognized 所依据的白名单摘要
 	digest string
 }
 
@@ -104,15 +102,17 @@ const (
 	clientPromptBlock
 )
 
-// judgeClientPromptLocked 判定请求的客户端系统提示，调用方持有 mu
+// judgeClientPromptLocked 判定请求的客户端身份，调用方持有 mu；身份白名单不因系统提示为空或空白而放行
 func (e *Engine) judgeClientPromptLocked(input CheckInput) clientPromptOutcome {
+	mode := e.policy.ClientPrompt
 	switch {
-	case e.policy.ClientPrompt != ClientPromptObserve && e.policy.ClientPrompt != ClientPromptEnforce,
-		input.ClientPrompt == nil || strings.TrimSpace(input.ClientPrompt.System) == "":
+	case mode != ClientPromptObserve && mode != ClientPromptEnforce, input.ClientPrompt == nil:
 		return clientPromptSkip
-	case input.ClientPrompt.Recognized:
+	}
+	if _, ok := matchClientIdentity(e.identities, input.ClientPrompt.System); ok {
 		return clientPromptPass
-	case e.policy.ClientPrompt == ClientPromptObserve:
+	}
+	if mode == ClientPromptObserve {
 		return clientPromptObserve
 	}
 	return clientPromptBlock
@@ -125,23 +125,18 @@ func (e *Engine) settleClientPromptLocked(now time.Time, outcome clientPromptOut
 	case clientPromptSkip, clientPromptPass:
 		return prepared, nil
 	case clientPromptObserve:
-		e.recordPromptMissLocked(now, input)
+		e.recordAdmissionMissLocked(now, input.ClientPrompt.System, input.Model, input.Device.Label)
 		if prepared.Shadow == nil {
 			prepared.Shadow = &ShadowVerdict{Gate: GateClientPrompt, Keyword: clientPromptKeyword}
 		}
 		return prepared, nil
 	}
-	e.recordPromptMissLocked(now, input)
+	e.recordAdmissionMissLocked(now, input.ClientPrompt.System, input.Model, input.Device.Label)
 	return prepared, &BlockedError{Kind: KindClientPrompt, Gate: GateClientPrompt, Keyword: clientPromptKeyword}
 }
 
-// clientPromptTestLocked 是试跑检测的客户端识别步骤，不写待审清单，调用方持有 mu；拦截时同时返回对应的 BlockedError
+// clientPromptTestLocked 是试跑检测的客户端准入步骤，不写待审清单，调用方持有 mu；拦截时同时返回对应的 BlockedError
 func (e *Engine) clientPromptTestLocked(input CheckInput) (TestGateStep, *BlockedError) {
-	if input.ClientPrompt != nil && strings.TrimSpace(input.ClientPrompt.System) != "" {
-		if e.policy.ClientPrompt == ClientPromptObserve || e.policy.ClientPrompt == ClientPromptEnforce {
-			input.ClientPrompt.Recognized = prompt.Recognized(input.ClientPrompt.System)
-		}
-	}
 	step := TestGateStep{Gate: GateClientPrompt, Status: "skipped"}
 	switch e.judgeClientPromptLocked(input) {
 	case clientPromptPass:
@@ -155,10 +150,9 @@ func (e *Engine) clientPromptTestLocked(input CheckInput) (TestGateStep, *Blocke
 	return step, nil
 }
 
-// recordPromptMissLocked 把未被识别的客户端系统提示写入待审清单，调用方持有 mu：开头 missFingerprintBytes 字节相同的系统提示只记一条，累加次数并刷新最近时间、来源与是否仅记录
-// 新记录的识别结果按当前规则记为未识别
-func (e *Engine) recordPromptMissLocked(now time.Time, input CheckInput) {
-	system := strings.TrimSpace(input.ClientPrompt.System)
+// recordAdmissionMissLocked 把未获准的原始系统提示写入待审清单，调用方持有 mu：开头 missFingerprintBytes 字节相同的系统提示只记一条，累加次数并刷新最近时间、来源与是否仅记录
+func (e *Engine) recordAdmissionMissLocked(now time.Time, raw, model, caller string) {
+	system := strings.TrimSpace(raw)
 	stored := system
 	if len(stored) > maxMissPromptBytes {
 		stored = strings.ToValidUTF8(stored[:maxMissPromptBytes], "")
@@ -169,7 +163,7 @@ func (e *Engine) recordPromptMissLocked(now time.Time, input CheckInput) {
 	if exists {
 		miss.HitCount++
 		miss.LastSeenAt, miss.Observed = now, observed
-		miss.Model, miss.Caller = input.Model, input.Device.Label
+		miss.Model, miss.Caller = model, caller
 	} else {
 		e.evictPromptMissLocked()
 		miss = &PromptMiss{
@@ -178,11 +172,11 @@ func (e *Engine) recordPromptMissLocked(now time.Time, input CheckInput) {
 			Chars:       len([]rune(system)),
 			Observed:    observed,
 			HitCount:    1,
-			Model:       input.Model,
-			Caller:      input.Device.Label,
+			Model:       model,
+			Caller:      caller,
 			CreatedAt:   now,
 			LastSeenAt:  now,
-			digest:      prompt.RejectedDigest(),
+			digest:      e.identityDigest,
 		}
 		e.misses[fingerprint] = miss
 	}
@@ -196,7 +190,7 @@ func (e *Engine) recordPromptMissLocked(now time.Time, input CheckInput) {
 			fingerprint, miss.Prompt, miss.Model, miss.Caller, miss.HitCount, observed, now.UnixMilli(), now.UnixMilli())
 	}
 	if err != nil {
-		slog.Warn("保存未识别的客户端系统提示失败 | 错误="+err.Error(), "source", "service")
+		slog.Warn("保存未获准的客户端身份失败 | 错误="+err.Error(), "source", "service")
 	}
 }
 
@@ -256,7 +250,7 @@ func (e *Engine) recheckPromptMissesLoop(digest string) {
 				break
 			}
 			for _, text := range texts {
-				e.rememberPromptMiss(text.fingerprint, digest, prompt.Recognized(text.prompt))
+				e.rememberPromptMiss(text.fingerprint, digest, e.identityRecognized(text.prompt))
 			}
 		}
 		e.mu.Lock()
@@ -296,7 +290,7 @@ func (e *Engine) RecheckPromptMiss(fingerprint string) bool {
 	if !ok {
 		return false
 	}
-	digest, recognized := prompt.RejectedDigest(), prompt.Recognized(text)
+	digest, recognized := e.identityDigestValue(), e.identityRecognized(text)
 	e.rememberPromptMiss(fingerprint, digest, recognized)
 	return recognized
 }
@@ -316,7 +310,7 @@ func (e *Engine) ListPromptMisses(q, status string, limit, offset int) ([]Prompt
 	if e == nil {
 		return []PromptMiss{}, 0
 	}
-	e.recheckPromptMisses(prompt.RejectedDigest())
+	e.recheckPromptMisses(e.identityDigestValue())
 	query := strings.ToLower(strings.TrimSpace(q))
 	status = strings.ToLower(strings.TrimSpace(status))
 	e.mu.RLock()
@@ -367,7 +361,7 @@ func (e *Engine) GetPromptMiss(fingerprint string) (PromptMissText, bool) {
 	if e == nil || fingerprint == "" {
 		return PromptMissText{}, false
 	}
-	e.recheckPromptMisses(prompt.RejectedDigest())
+	e.recheckPromptMisses(e.identityDigestValue())
 	e.mu.RLock()
 	item, ok := e.misses[fingerprint]
 	var miss PromptMiss

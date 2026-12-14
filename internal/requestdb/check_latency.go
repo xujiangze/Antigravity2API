@@ -30,13 +30,13 @@ type CheckTiming struct {
 	Prepare int64 `json:"prepare,omitempty"`
 	// Wait 是等待风控引擎锁的时间，各道关卡在同一把锁下依次执行
 	Wait int64 `json:"wait,omitempty"`
-	// Distill、NSFW、Hard、Refusal、Client 依次是蒸馏检测、成人内容检测、硬正则、拒答缓存与客户端识别五关的耗时
+	// Distill、NSFW、Hard、Refusal 依次是蒸馏检测、成人内容检测、硬正则与拒答缓存四关的耗时；Client 是客户端准入的耗时
 	Distill int64 `json:"distill,omitempty"`
 	NSFW    int64 `json:"nsfw,omitempty"`
 	Hard    int64 `json:"hard,omitempty"`
 	Refusal int64 `json:"refusal,omitempty"`
 	Client  int64 `json:"client,omitempty"`
-	// Total 是从开始删拒绝句到各关检查结束的总耗时，含各阶段之间的零散开销
+	// Total 是从开始客户端准入到各关检查结束的总耗时，含各阶段之间的零散开销
 	Total int64 `json:"total"`
 }
 

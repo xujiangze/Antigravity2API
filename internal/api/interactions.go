@@ -289,7 +289,7 @@ func interactionList[T any](raw json.RawMessage) ([]T, error) {
 
 // toGenerateRequest 映射模型、输入步骤、生成参数、返回格式与工具
 func (request interactionRequest) toGenerateRequest(id string) (antigravity.GenerateRequest, error) {
-	generate := antigravity.GenerateRequest{ID: id, Model: strings.TrimPrefix(strings.TrimSpace(request.Model), "models/"), System: request.System}
+	generate := antigravity.GenerateRequest{ID: id, Model: strings.TrimPrefix(strings.TrimSpace(request.Model), "models/"), System: request.System, ClientIdentity: request.System}
 	if generate.Model == "" {
 		return generate, fmt.Errorf("model is required")
 	}

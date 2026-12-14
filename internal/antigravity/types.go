@@ -160,6 +160,10 @@ type GenerateRequest struct {
 	KeepAbnormalFinish bool `json:"-"`
 	// PacingExempt 标记选账户时不看额度配速的请求（预热）
 	PacingExempt bool `json:"-"`
+	// ClientIdentity 是本次请求提交的原始系统级身份文本，只用于客户端准入，不参与发往上游的内容
+	ClientIdentity string `json:"-"`
+	// Internal 标记服务内部发起的生成（账户预热），不执行客户端准入
+	Internal bool `json:"-"`
 }
 
 // Model 表示实时模型目录中的模型
@@ -306,10 +310,11 @@ type Service interface {
 	CountTokens(context.Context, GenerateRequest) (int64, error)
 }
 
-// LiveRequest 表示打开 Live 会话的请求：Model 为客户端请求的模型，Setup 按选定的目录条目返回打开上游流后依次发送的消息，AccountID 与 Accounts 同 GenerateRequest
+// LiveRequest 表示打开 Live 会话的请求：Model 为客户端请求的模型，Setup 按选定的目录条目返回打开上游流后依次发送的消息，System 为本次 setup 提交的原始系统提示，AccountID 与 Accounts 同 GenerateRequest
 type LiveRequest struct {
 	Model     string
 	Setup     func(CatalogModel) ([][]byte, error)
+	System    string
 	AccountID string
 	Accounts  []string
 }

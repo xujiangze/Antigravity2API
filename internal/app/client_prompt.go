@@ -1,15 +1,12 @@
 package app
 
 import (
-	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
-	"slices"
 	"strings"
 
-	"github.com/Mag1cFall/Antigravity2API/internal/config"
-	"github.com/Mag1cFall/Antigravity2API/internal/prompt"
+	"github.com/Mag1cFall/Antigravity2API/internal/intercept"
 )
 
 // listClientPromptMisses 分页返回客户端识别的待审清单：q 匹配系统提示、模型、来源与指纹，status 取 pending 或 recognized 时只返回按当前规则仍未识别或已能识别的记录；refreshing 为真表示识别结果正在按新规则后台重算
@@ -52,14 +49,14 @@ func (s *server) clearClientPromptMisses(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, http.StatusOK, map[string]any{"cleared": cleared})
 }
 
-// clientPromptSentences 是试算与放行请求的参数：待审记录的指纹、选中的句子与可选的客户端名
+// clientPromptSentences 是试算与放行请求的参数：待审记录的指纹、选中的身份句与可选的客户端名
 type clientPromptSentences struct {
 	Fingerprint string   `json:"fingerprint"`
 	Sentences   []string `json:"sentences"`
 	Label       string   `json:"label,omitempty"`
 }
 
-// testClientPrompt 只读试算：把选中的句子加进现有规则后，这条待审记录的系统提示能否被识别、会删去哪些句子；不保存任何配置
+// testClientPrompt 只读试算：把选中的句子作为候选身份加入现有白名单后，这条待审记录的系统提示能否获准；不保存任何配置
 func (s *server) testClientPrompt(w http.ResponseWriter, r *http.Request) {
 	var input clientPromptSentences
 	if err := decodeJSON(r, &input); err != nil {
@@ -71,23 +68,22 @@ func (s *server) testClientPrompt(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "prompt_miss_not_found", "待审记录不存在")
 		return
 	}
-	extra, err := prompt.AppendRules("", input.Sentences, "")
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_sentences", err.Error())
-		return
+	list := s.deps.Intercept.GetClientIdentities().Identities
+	for _, sentence := range input.Sentences {
+		list = append(list, intercept.ClientIdentity{Name: "Candidate", Sentence: sentence})
 	}
-	rules, err := s.rejected.parseWith(extra)
+	match, recognized, err := s.deps.Intercept.TestClientIdentities(miss.Text, list)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_sentences", err.Error())
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"recognized": rules.Recognized(miss.Text),
-		"dropped":    rules.Dropped(miss.Text),
+		"recognized": recognized,
+		"matched":    match,
 	})
 }
 
-// allowClientPrompt 把选中的句子加进自定义规则并保存，保存后下一次请求即被识别；REJECTED_RULES 由进程环境变量决定时不能在这里修改
+// allowClientPrompt 把选中的句子作为身份加入客户端身份白名单并保存，保存后下一次请求即获准；不再修改删句规则
 func (s *server) allowClientPrompt(w http.ResponseWriter, r *http.Request) {
 	var input clientPromptSentences
 	if err := decodeJSON(r, &input); err != nil {
@@ -98,22 +94,28 @@ func (s *server) allowClientPrompt(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "prompt_miss_not_found", "待审记录不存在")
 		return
 	}
-	_, err := s.saveConfig(r, func(cfg *config.Config) error {
-		if slices.Contains(cfg.Environment, "REJECTED_RULES") {
-			return errors.New("REJECTED_RULES 由进程环境变量决定，不能在待审清单里修改")
+	list := s.deps.Intercept.GetClientIdentities().Identities
+	name := strings.TrimSpace(input.Label)
+	if name == "" {
+		name = "Custom"
+	}
+	added := 0
+	for _, sentence := range input.Sentences {
+		if strings.TrimSpace(sentence) == "" {
+			continue
 		}
-		rules, err := prompt.AppendRules(cfg.RejectedRules, input.Sentences, strings.TrimSpace(input.Label))
-		if err != nil {
-			return err
-		}
-		cfg.RejectedRules = rules
-		return nil
-	})
-	if err != nil {
-		writeError(w, err.status, err.code, err.message)
+		list = append(list, intercept.ClientIdentity{Name: name, Sentence: sentence})
+		added++
+	}
+	if added == 0 {
+		writeError(w, http.StatusBadRequest, "invalid_sentences", "没有可加入白名单的身份句")
+		return
+	}
+	if _, err := s.deps.Intercept.SaveClientIdentities(list); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_sentences", err.Error())
 		return
 	}
 	recognized := s.deps.Intercept.RecheckPromptMiss(strings.TrimSpace(input.Fingerprint))
-	slog.InfoContext(r.Context(), fmt.Sprintf("已放行未识别的客户端系统提示 | 指纹=%s | 句数=%d | 名称=%s | 现已识别=%t", input.Fingerprint, len(input.Sentences), input.Label, recognized), "source", "service")
+	slog.InfoContext(r.Context(), fmt.Sprintf("已把客户端身份加入白名单 | 指纹=%s | 句数=%d | 名称=%s | 现已获准=%t", input.Fingerprint, len(input.Sentences), name, recognized), "source", "service")
 	writeJSON(w, http.StatusOK, map[string]any{"allowed": true, "recognized": recognized})
 }

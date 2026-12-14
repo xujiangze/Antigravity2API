@@ -486,5 +486,25 @@ export interface PromptMissText extends PromptMiss {
 // PromptMissTest 对应 POST /api/intercept/client-prompt/test
 export interface PromptMissTest {
   recognized: boolean
-  dropped: string[]
+  matched?: ClientIdentity
+}
+
+// ClientIdentity 是客户端身份白名单中的一条：客户端名称与完整身份句
+export interface ClientIdentity {
+  name: string
+  sentence: string
+}
+
+// ClientIdentitiesView 对应 GET/PUT /api/intercept/client-identities
+export interface ClientIdentitiesView {
+  identities: ClientIdentity[]
+  defaults: ClientIdentity[]
+  customized: boolean
+  mode: 'off' | 'observe' | 'enforce'
+}
+
+// ClientIdentityTest 对应 POST /api/intercept/client-identities/test
+export interface ClientIdentityTest {
+  matched: boolean
+  identity: ClientIdentity
 }

@@ -11,7 +11,6 @@ import { Input } from '@/components/ui/input'
 import { ErrorState, Loading } from '@/components/ui/states'
 import { toast } from '@/components/ui/toast'
 import { useAllowPromptMiss, usePromptMiss, useTestPromptMiss } from '@/features/intercept/queries'
-import { useSettings } from '@/features/settings/queries'
 import { errorMessage } from '@/lib/api'
 import { fill, useMessages } from '@/lib/i18n'
 
@@ -58,7 +57,6 @@ function AllowPromptMissForm({ fingerprint, onDone }: { fingerprint: string; onD
   const miss = usePromptMiss(fingerprint)
   const test = useTestPromptMiss()
   const allow = useAllowPromptMiss()
-  const settings = useSettings()
   // picked 为空值表示还没动过勾选：默认只勾开头第一句够长的句子
   const [picked, setPicked] = useState<string[] | null>(null)
   const [custom, setCustom] = useState('')
@@ -71,9 +69,9 @@ function AllowPromptMissForm({ fingerprint, onDone }: { fingerprint: string; onD
   const tested =
     test.variables?.sentences.join('\n') === sentences.join('\n') && test.data !== undefined
   const recognized = tested && test.data.recognized
-  const rulesLocked = settings.data?.environment.includes('REJECTED_RULES') ?? false
+  // already 表示这份系统提示按当前白名单已经获准，不必再加入
   const already = miss.data?.recognized === true
-  const frozen = rulesLocked || already
+  const frozen = already
   const canConfirm = recognized && !frozen && !allow.isPending
 
   return (
@@ -110,9 +108,6 @@ function AllowPromptMissForm({ fingerprint, onDone }: { fingerprint: string; onD
           </div>
 
           {already && <Callout tone="muted">{m.allowAlreadyRecognized}</Callout>}
-          {rulesLocked && (
-            <Callout tone="error">{fill(m.allowRulesLocked, { key: 'REJECTED_RULES' })}</Callout>
-          )}
 
           <fieldset disabled={frozen} className="flex flex-col gap-2">
             <legend className="text-xs font-medium text-foreground-muted">{m.allowPick}</legend>
@@ -182,23 +177,9 @@ function AllowPromptMissForm({ fingerprint, onDone }: { fingerprint: string; onD
               </Callout>
             )}
             {tested && (
-              <div className="flex flex-col items-start gap-1 text-sm">
-                <Badge tone={recognized ? 'success' : 'warning'}>
-                  {recognized ? m.allowTestRecognized : m.allowTestUnrecognized}
-                </Badge>
-                {test.data.dropped.length > 0 && (
-                  <>
-                    <p className="text-foreground-muted">{m.allowWillDrop}</p>
-                    <ul className="flex flex-col gap-1">
-                      {test.data.dropped.map((sentence) => (
-                        <li key={sentence} className="font-mono text-xs break-all text-foreground">
-                          {sentence}
-                        </li>
-                      ))}
-                    </ul>
-                  </>
-                )}
-              </div>
+              <Badge tone={recognized ? 'success' : 'warning'}>
+                {recognized ? m.allowTestRecognized : m.allowTestUnrecognized}
+              </Badge>
             )}
           </div>
 

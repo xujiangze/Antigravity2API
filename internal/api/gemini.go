@@ -650,7 +650,7 @@ func (request geminiRequest) toGenerateRequest(id string, model string) (antigra
 		config.HideThinking = !request.GenerationConfig.ThinkingConfig.IncludeThoughts
 	}
 	return antigravity.GenerateRequest{
-		ID: id, Model: model, System: system, Contents: contents, Config: config, Tools: tools, KeepAbnormalFinish: true,
+		ID: id, Model: model, System: system, ClientIdentity: system, Contents: contents, Config: config, Tools: tools, KeepAbnormalFinish: true,
 	}, nil
 }
 

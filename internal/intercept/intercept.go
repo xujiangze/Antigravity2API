@@ -379,25 +379,31 @@ CREATE TABLE IF NOT EXISTS device_bans (
 CREATE INDEX IF NOT EXISTS idx_device_bans_last_seen ON device_bans(last_seen_at DESC);
 `
 
-// Engine 维护六道前置风控关卡、结构化 JSON 规则集、双轨拒答缓存、客户端设备封禁表与客户端识别的待审清单
+// Engine 维护前置风控关卡、结构化 JSON 规则集、双轨拒答缓存、客户端设备封禁表与客户端准入的身份白名单与待审清单
 type Engine struct {
 	db            *sql.DB
 	distillPath   string
 	nsfwPath      string
 	hardRegexPath string
+	identityPath  string
 	mu            sync.RWMutex
 	policy        Policy
 	distill       *compiledDistill
 	nsfw          *compiledNSFW
 	hardRegex     *compiledHardRegex
-	cache         map[string]*RefusalEntry
-	active        []*RefusalEntry
-	candidates    map[string]*systemCandidate
-	bans          map[string]*DeviceBan
-	strikes       map[string][]strikeRecord
-	misses        map[string]*PromptMiss
-	// missDigest 是待审清单的识别结果上次重算所依据的规则摘要，missRefreshing 表示后台正在重算
-	// missQueued 是后台重算进行期间到达的新规则摘要，由这次重算在结束前再按它算一遍
+	// identities 是客户端身份白名单的生效条目，identityCustomized 表示它已取代出厂默认
+	identities         []ClientIdentity
+	identityCustomized bool
+	// identityDigest 是白名单内容的摘要，待审记录的识别结果按它缓存
+	identityDigest string
+	cache          map[string]*RefusalEntry
+	active         []*RefusalEntry
+	candidates     map[string]*systemCandidate
+	bans           map[string]*DeviceBan
+	strikes        map[string][]strikeRecord
+	misses         map[string]*PromptMiss
+	// missDigest 是待审清单的识别结果上次重算所依据的白名单摘要，missRefreshing 表示后台正在重算
+	// missQueued 是后台重算进行期间到达的新摘要，由这次重算在结束前再按它算一遍
 	missDigest     string
 	missRefreshing bool
 	missQueued     string
@@ -405,9 +411,9 @@ type Engine struct {
 	now            func() time.Time
 }
 
-// Open 打开或创建 SQLite 风控库，并加载同目录下的 distill-rules.json、nsfw-rules.json 与 hard-regex-rules.json
+// Open 打开或创建 SQLite 风控库，并加载同目录下的 distill-rules.json、nsfw-rules.json、hard-regex-rules.json 与 client-identities.json
 func Open(path string, initial Policy) (*Engine, error) {
-	var distillPath, nsfwPath, hardRegexPath string
+	var distillPath, nsfwPath, hardRegexPath, identityPath string
 	if path != ":memory:" {
 		dir := filepath.Dir(path)
 		if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -416,6 +422,7 @@ func Open(path string, initial Policy) (*Engine, error) {
 		distillPath = filepath.Join(dir, DistillRulesFile)
 		nsfwPath = filepath.Join(dir, NSFWRulesFile)
 		hardRegexPath = filepath.Join(dir, HardRegexRulesFile)
+		identityPath = filepath.Join(dir, ClientIdentitiesFile)
 	}
 	db, err := sqlitedb.Open(path, schema+clientPromptSchema)
 	if err != nil {
@@ -437,22 +444,31 @@ func Open(path string, initial Policy) (*Engine, error) {
 		_ = db.Close()
 		return nil, err
 	}
+	identities, customized, err := loadClientIdentities(identityPath)
+	if err != nil {
+		_ = db.Close()
+		return nil, err
+	}
 
 	engine := &Engine{
-		db:            db,
-		distillPath:   distillPath,
-		nsfwPath:      nsfwPath,
-		hardRegexPath: hardRegexPath,
-		distill:       distillCompiled,
-		nsfw:          nsfwCompiled,
-		hardRegex:     hardCompiled,
-		cache:         make(map[string]*RefusalEntry),
-		candidates:    make(map[string]*systemCandidate),
-		bans:          make(map[string]*DeviceBan),
-		strikes:       make(map[string][]strikeRecord),
-		misses:        make(map[string]*PromptMiss),
-		dedup:         make(map[string]time.Time),
-		now:           time.Now,
+		db:                 db,
+		distillPath:        distillPath,
+		nsfwPath:           nsfwPath,
+		hardRegexPath:      hardRegexPath,
+		identityPath:       identityPath,
+		distill:            distillCompiled,
+		nsfw:               nsfwCompiled,
+		hardRegex:          hardCompiled,
+		identities:         identities,
+		identityCustomized: customized,
+		identityDigest:     clientIdentityDigest(identities),
+		cache:              make(map[string]*RefusalEntry),
+		candidates:         make(map[string]*systemCandidate),
+		bans:               make(map[string]*DeviceBan),
+		strikes:            make(map[string][]strikeRecord),
+		misses:             make(map[string]*PromptMiss),
+		dedup:              make(map[string]time.Time),
+		now:                time.Now,
 	}
 	if err := engine.Configure(initial); err != nil {
 		_ = db.Close()
@@ -646,8 +662,8 @@ func (e *Engine) CheckDevice(device ClientDevice) error {
 	}
 }
 
-// Check 按固定顺序执行六道风控关卡：1 设备封禁 → 2 蒸馏检测 → 3 成人内容检测 → 4 硬正则 → 5 双轨拒答缓存 → 6 客户端识别
-// 第 6 关不受风控总开关影响：总开关关闭时只执行客户端识别
+// Check 按固定顺序执行五道风控关卡：1 设备封禁 → 2 蒸馏检测 → 3 成人内容检测 → 4 硬正则 → 5 双轨拒答缓存
+// 客户端准入不在这里执行，由调用方在提示词处理之前单独判定
 // 返回提取好的 PreparedPrompt 以便在放行出站后若遭遇上游拒答时直接复用
 func (e *Engine) Check(input CheckInput) (PreparedPrompt, error) {
 	prepared, _, err := e.CheckTimed(input)
@@ -677,10 +693,7 @@ func (e *Engine) CheckTimed(input CheckInput) (PreparedPrompt, Timing, error) {
 	timing.Wait = microsSince(at)
 	defer e.mu.Unlock()
 	if !enabled || !e.policy.Enabled {
-		at = time.Now()
-		prepared, err := e.settleClientPromptLocked(e.now().UTC(), e.judgeClientPromptLocked(input), prepared, input)
-		timing.Client = microsSince(at)
-		return prepared, timing, err
+		return prepared, timing, nil
 	}
 
 	now := e.now().UTC()
@@ -827,11 +840,7 @@ func (e *Engine) CheckTimed(input CheckInput) (PreparedPrompt, Timing, error) {
 		}
 	}
 
-	// 第 6 关：客户端识别（白名单；未识别时记入待审清单，不计设备违规，不写入拒答缓存）
-	at = time.Now()
-	prepared, err := e.settleClientPromptLocked(now, e.judgeClientPromptLocked(input), prepared, input)
-	timing.Client = microsSince(at)
-	return prepared, timing, err
+	return prepared, timing, nil
 }
 
 // microsSince 返回自 start 起经过的微秒数

@@ -400,7 +400,7 @@ func (request anthropicRequest) toGenerateRequest(id string) (antigravity.Genera
 		config.ResponseMIMEType, config.ResponseSchema = "application/json", format.Schema
 	}
 	return antigravity.GenerateRequest{
-		ID: id, Model: request.Model, System: system, Contents: contents, Config: config, Tools: tools,
+		ID: id, Model: request.Model, System: system, ClientIdentity: system, Contents: contents, Config: config, Tools: tools,
 	}, nil
 }
 

@@ -193,6 +193,7 @@ func (s *Service) ping(ctx context.Context, target warmup) error {
 		Model:        target.model,
 		AccountID:    target.id,
 		PacingExempt: true,
+		Internal:     true,
 		Contents:     []antigravity.Content{{Role: antigravity.RoleUser, Parts: []antigravity.Part{{Text: "Hi"}}}},
 	})
 	if err != nil {
