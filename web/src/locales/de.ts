@@ -1635,8 +1635,10 @@ export const messages: Catalog = {
     identityRemove: 'Entfernen',
     identitySave: 'Allowlist speichern',
     identitiesSaved: 'Client-Identitäts-Allowlist gespeichert',
-    identityCustomized: 'Die auf diesem Host gespeicherte Allowlist wird verwendet. Eine leere Liste lässt niemanden zu.',
-    identityUsingDefaults: 'Die drei eingebauten Antigravity-Identitäten werden verwendet; Speichern ersetzt sie durch die Liste dieses Hosts.',
+    identityCustomized:
+      'Die auf diesem Host gespeicherte Allowlist wird verwendet. Eine leere Liste lässt niemanden zu.',
+    identityUsingDefaults:
+      'Die drei eingebauten Antigravity-Identitäten werden verwendet; Speichern ersetzt sie durch die Liste dieses Hosts.',
     identityEmptyHint: 'Die Allowlist ist leer: Der Sperrmodus lehnt jede Generierungsanfrage ab.',
     identityTestLabel: 'Rohen System-Prompt testen',
     identityTestPlaceholder: 'Vollständigen System-Prompt des Clients einfügen',

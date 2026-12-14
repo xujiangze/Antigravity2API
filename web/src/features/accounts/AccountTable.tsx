@@ -31,7 +31,13 @@ import { Table, Td, Th } from '@/components/ui/table'
 import { Tooltip } from '@/components/ui/tooltip'
 import { AccountReason, AccountStatusBadge } from '@/features/accounts/AccountStatus'
 import { type AccountTask, quotaFailure, type QuotaRefresh } from '@/features/accounts/actions'
-import { creditsShort, hasPacingNote, pacingLine, pacingNotes, statusOf } from '@/features/accounts/status'
+import {
+  creditsShort,
+  hasPacingNote,
+  pacingLine,
+  pacingNotes,
+  statusOf,
+} from '@/features/accounts/status'
 import { SwitchClientDialog } from '@/features/accounts/SwitchClientDialog'
 import { FamilyBadge, TierBadge } from '@/features/accounts/TierBadge'
 import type { Account } from '@/features/accounts/types'
@@ -534,7 +540,8 @@ const AccountRow = memo(function AccountRow({
               <div className="line-clamp-2 max-w-full min-w-0 text-xs max-sm:line-clamp-1 max-sm:flex-1">
                 <AccountReason account={account} now={now} />
               </div>
-            ))}        </div>
+            ))}{' '}
+        </div>
       </Td>
       {groups.map((group) => (
         <Td key={group} className="max-sm:col-span-2">

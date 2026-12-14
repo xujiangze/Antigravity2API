@@ -101,7 +101,7 @@ function AllowPromptMissForm({ fingerprint, onDone }: { fingerprint: string; onD
             </div>
             <pre
               id="allow-prompt-text"
-              className="max-h-[16rem] leading-normal overflow-auto rounded-md border border-border bg-muted px-3 py-2 font-mono text-xs break-words whitespace-pre-wrap"
+              className="max-h-[16rem] overflow-auto rounded-md border border-border bg-muted px-3 py-2 font-mono text-xs leading-normal break-words whitespace-pre-wrap"
             >
               {miss.data.text || '—'}
             </pre>

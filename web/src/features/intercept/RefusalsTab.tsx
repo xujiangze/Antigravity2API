@@ -55,7 +55,7 @@ export function RefusalsTab() {
             }}
             placeholder={m.searchRefusals}
             clearLabel={app.clearSearch}
-            className="max-w-field w-full"
+            className="w-full max-w-field"
           />
           <Segmented
             label={m.trackFilter}

@@ -52,7 +52,7 @@ export function PromptMissesTab() {
             }}
             placeholder={m.searchPromptMisses}
             clearLabel={app.clearSearch}
-            className="max-w-field w-full"
+            className="w-full max-w-field"
           />
           <Segmented
             label={m.missStatusFilter}

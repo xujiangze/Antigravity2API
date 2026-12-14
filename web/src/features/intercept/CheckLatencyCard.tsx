@@ -162,7 +162,7 @@ function CheckLatencyChart({
       <div className="flex gap-2">
         <div
           aria-hidden
-          className="w-16 flex h-chart shrink-0 flex-col justify-between text-right text-xs leading-none text-foreground-muted tabular-nums"
+          className="flex h-chart w-16 shrink-0 flex-col justify-between text-right text-xs leading-none text-foreground-muted tabular-nums"
         >
           <span>{formatLatency(peak, locale)}</span>
           <span>{formatLatency(peak / 2, locale)}</span>
@@ -248,7 +248,7 @@ function CheckLatencyChart({
         <span>{timeFormat.format(axisSince)}</span>
         <span>{axisUntil >= until ? m.latencyNow : timeFormat.format(axisUntil)}</span>
       </div>
-      <ul className="gap-x-4 flex flex-wrap gap-y-1 text-xs text-foreground-muted">
+      <ul className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-foreground-muted">
         <LegendItem label={primaryLabel} />
         <LegendItem dashed label={secondaryLabel} />
       </ul>

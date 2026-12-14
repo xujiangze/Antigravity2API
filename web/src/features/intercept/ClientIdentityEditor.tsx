@@ -8,7 +8,11 @@ import { Card, CardBody, CardHeader } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { ErrorState, Loading } from '@/components/ui/states'
 import { toast } from '@/components/ui/toast'
-import { useClientIdentities, useSaveClientIdentities, useTestClientIdentities } from '@/features/intercept/queries'
+import {
+  useClientIdentities,
+  useSaveClientIdentities,
+  useTestClientIdentities,
+} from '@/features/intercept/queries'
 import type { ClientIdentity } from '@/features/intercept/types'
 import { errorMessage } from '@/lib/api'
 import { fill, useMessages } from '@/lib/i18n'
@@ -158,7 +162,9 @@ export function ClientIdentityEditor() {
             {m.identityTestRun}
           </Button>
           {test.isError && (
-            <Callout tone="error">{fill(m.actionFailed, { message: errorMessage(test.error) })}</Callout>
+            <Callout tone="error">
+              {fill(m.actionFailed, { message: errorMessage(test.error) })}
+            </Callout>
           )}
           {test.data !== undefined && (
             <div className="flex flex-wrap items-center gap-2 text-sm">

@@ -1642,8 +1642,10 @@ export const messages: Catalog = {
     identitySave: 'Enregistrer la liste',
     identitiesSaved: 'Liste blanche des identités enregistrée',
     identityCustomized: 'Liste enregistrée sur cet hôte utilisée. Une liste vide n’admet personne.',
-    identityUsingDefaults: 'Les trois identités Antigravity intégrées sont utilisées ; enregistrer les remplace par la liste de cet hôte.',
-    identityEmptyHint: 'La liste est vide : le mode blocage rejettera toutes les requêtes de génération.',
+    identityUsingDefaults:
+      'Les trois identités Antigravity intégrées sont utilisées ; enregistrer les remplace par la liste de cet hôte.',
+    identityEmptyHint:
+      'La liste est vide : le mode blocage rejettera toutes les requêtes de génération.',
     identityTestLabel: 'Tester un prompt système brut',
     identityTestPlaceholder: 'Collez le prompt système complet soumis par le client',
     identityTestRun: 'Tester',

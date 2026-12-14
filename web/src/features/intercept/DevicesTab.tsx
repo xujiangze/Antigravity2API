@@ -79,7 +79,7 @@ export function DevicesTab() {
             }}
             placeholder={m.searchDevices}
             clearLabel={app.clearSearch}
-            className="max-w-field w-full"
+            className="w-full max-w-field"
           />
           <div className="flex flex-wrap items-center gap-2">
             <Button
@@ -144,7 +144,7 @@ export function DevicesTab() {
                 return (
                   <tr key={item.device_id}>
                     <Td label={m.colDevice}>
-                      <div className="gap-1 flex flex-col">
+                      <div className="flex flex-col gap-1">
                         <span className="font-mono text-xs break-all">{item.device_id}</span>
                         {item.label && item.label !== item.device_id && (
                           <span className="text-xs text-foreground-muted">{item.label}</span>
@@ -240,7 +240,7 @@ export function DevicesTab() {
                 return (
                   <tr key={item.device_id}>
                     <Td label={m.colDevice}>
-                      <div className="gap-1 flex flex-col">
+                      <div className="flex flex-col gap-1">
                         <span className="font-mono text-xs break-all">{item.device_id}</span>
                         {item.label && item.label !== item.device_id && (
                           <span className="text-xs text-foreground-muted">{item.label}</span>

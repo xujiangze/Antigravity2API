@@ -344,7 +344,7 @@ export function TestInterceptDialog({
                     {step.gate === 'nsfw' &&
                       ((step.matched_terms?.length ?? 0) > 0 ||
                         (step.exempted_terms?.length ?? 0) > 0) && (
-                        <div className="pl-4 flex flex-wrap gap-2 font-mono text-[11px] text-foreground-muted">
+                        <div className="flex flex-wrap gap-2 pl-4 font-mono text-[11px] text-foreground-muted">
                           {step.medium_threshold !== undefined && (
                             <span>
                               {m.testScoreSummary}: {step.score ?? 0} / {step.medium_threshold} (

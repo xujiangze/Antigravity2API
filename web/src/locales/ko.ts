@@ -1594,8 +1594,10 @@ export const messages: Catalog = {
     identityRemove: '삭제',
     identitySave: '허용 목록 저장',
     identitiesSaved: '클라이언트 신원 허용 목록을 저장했습니다',
-    identityCustomized: '이 호스트에 저장된 허용 목록을 사용 중입니다. 비우면 아무도 허용되지 않습니다.',
-    identityUsingDefaults: '내장된 Antigravity 신원 3개를 사용 중입니다. 저장하면 이 호스트의 목록으로 대체됩니다.',
+    identityCustomized:
+      '이 호스트에 저장된 허용 목록을 사용 중입니다. 비우면 아무도 허용되지 않습니다.',
+    identityUsingDefaults:
+      '내장된 Antigravity 신원 3개를 사용 중입니다. 저장하면 이 호스트의 목록으로 대체됩니다.',
     identityEmptyHint: '허용 목록이 비어 있습니다: 차단 모드에서는 모든 생성 요청이 거부됩니다.',
     identityTestLabel: '원본 시스템 프롬프트 시험 대조',
     identityTestPlaceholder: '클라이언트가 제출한 시스템 프롬프트 전체를 붙여넣으세요',

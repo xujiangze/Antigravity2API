@@ -1607,7 +1607,8 @@ export const messages: Catalog = {
     identitySave: 'Save allowlist',
     identitiesSaved: 'Client identity allowlist saved',
     identityCustomized: 'Using the allowlist saved on this host. An empty list admits nobody.',
-    identityUsingDefaults: 'Using the three built-in Antigravity identities; saving replaces them with this host’s list.',
+    identityUsingDefaults:
+      'Using the three built-in Antigravity identities; saving replaces them with this host’s list.',
     identityEmptyHint: 'The allowlist is empty: enforce mode will reject every generation request.',
     identityTestLabel: 'Test a raw system prompt',
     identityTestPlaceholder: 'Paste the full system prompt submitted by the client',

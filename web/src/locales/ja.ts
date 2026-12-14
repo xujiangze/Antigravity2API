@@ -1620,8 +1620,10 @@ export const messages: Catalog = {
     identityRemove: '削除',
     identitySave: '許可リストを保存',
     identitiesSaved: 'クライアント ID 許可リストを保存しました',
-    identityCustomized: 'このホストに保存された許可リストを使用中です。空にすると誰も許可されません。',
-    identityUsingDefaults: '組み込みの Antigravity ID 3 件を使用中です。保存するとこのホストのリストに置き換わります。',
+    identityCustomized:
+      'このホストに保存された許可リストを使用中です。空にすると誰も許可されません。',
+    identityUsingDefaults:
+      '組み込みの Antigravity ID 3 件を使用中です。保存するとこのホストのリストに置き換わります。',
     identityEmptyHint: '許可リストが空です：遮断モードではすべての生成リクエストが拒否されます。',
     identityTestLabel: '元のシステムプロンプトを試し照合',
     identityTestPlaceholder: 'クライアントが送信したシステムプロンプト全文を貼り付け',
