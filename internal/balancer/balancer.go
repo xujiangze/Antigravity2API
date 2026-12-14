@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"math"
 	"net/http"
 	"slices"
 	"sync"
@@ -69,17 +70,18 @@ type PacingMode int
 const (
 	// PacingInherit 跟随全局默认，也是未设置时的取值
 	PacingInherit PacingMode = iota
-	// PacingCustom 用账户自己的配速窗口与配速比例
+	// PacingCustom 用账户自己的回落速率、停派水位与恢复水位
 	PacingCustom
 	// PacingOff 关闭配速
 	PacingOff
 )
 
-// PacingOverride 是账户对额度配速的覆盖：Mode 为 PacingCustom 时用 Window 与 Percent，取值无效时按跟随全局处理
+// PacingOverride 是账户对额度配速的覆盖：Mode 为 PacingCustom 时用 Rate、Stop 与 Resume，取值无效时按跟随全局处理
 type PacingOverride struct {
-	Mode    PacingMode
-	Window  time.Duration
-	Percent int
+	Mode   PacingMode
+	Rate   float64
+	Stop   int
+	Resume int
 }
 
 // QuotaRead 是账户在一个时刻读到的一份额度摘要
@@ -88,43 +90,42 @@ type QuotaRead struct {
 	Summary antigravity.QuotaSummary
 }
 
-// PacingStatus 是一个账户的额度配速状态：Enabled 为配速对该账户生效，Window 与 Percent 为生效的配速窗口与配速比例，Headroom 为全局配速提前量的百分点，PausedUntil 为尚未到期的暂停，Groups 按额度组列出窗口内花费与配速界线
+// PacingStatus 是一个账户的额度配速状态：Enabled 为配速对该账户生效，Rate、Stop 与 Resume 为生效的回落速率、停派水位与恢复水位，PausedUntil 为尚未到期的暂停，Groups 按额度组列出配速水位与配速中的预计恢复时刻
 type PacingStatus struct {
 	Enabled     bool
-	Window      time.Duration
-	Percent     int
-	Headroom    int
+	Rate        float64
+	Stop        int
+	Resume      int
 	PausedUntil time.Time
 	Groups      map[string]PacingGroup
 }
 
-// PacingGroup 是一个额度组的配速状态：Spend 为窗口内花费，Line 为配速界线，Until 为配速中的预计恢复时刻，不在配速中时为零值
+// PacingGroup 是一个额度组的配速状态：Level 为配速水位（每周额度的百分点），Until 为配速中的预计恢复时刻，不在配速中时为零值
 type PacingGroup struct {
-	Spend float64
-	Line  float64
+	Level float64
 	Until time.Time
 }
 
-// pacingKeep 是下降记录的保留时长，与最长的配速窗口一致
-const pacingKeep = 7 * 24 * time.Hour
+// pacingKeep 是下降记录的保留时长，与账本中额度快照的保留期一致：回落速率的下限保证水位能在这段时间内放完
+const pacingKeep = 9 * 24 * time.Hour
 
-// pacingConfig 是全局额度配速设置：window 为配速窗口，percent 为配速比例，headroom 为配速提前量的百分点
+// pacingConfig 是全局额度配速设置：rate 为回落速率（每小时下降的百分点），stop 与 resume 为停派水位与恢复水位的百分点
 type pacingConfig struct {
-	enabled  bool
-	window   time.Duration
-	percent  int
-	headroom int
+	enabled bool
+	rate    float64
+	stop    int
+	resume  int
 }
 
-// pacingRule 是一个账户生效的配速规则，line 为配速界线
+// pacingRule 是一个账户生效的配速规则，stop 与 resume 为配速水位的停派与恢复界线
 type pacingRule struct {
 	enabled bool
-	window  time.Duration
-	percent int
-	line    float64
+	rate    float64
+	stop    float64
+	resume  float64
 }
 
-// spend 是一次额度读取记下的某额度组每周额度下降量
+// spend 是一次额度读取记下的某额度组每周额度下降量，单位是百分点，下调配速水位时记一条负值
 type spend struct {
 	at     time.Time
 	amount float64
@@ -287,7 +288,7 @@ func (p *Pool) Remove(id string) {
 	p.notify()
 }
 
-// SetQuota 记录账户最新的额度摘要，把本次读到的每周额度剩余比例相对上次的下降记入窗口内花费，返回因此新进入配速中的额度组
+// SetQuota 记录账户最新的额度摘要，把本次读到的每周额度剩余比例相对上次的下降计入配速水位，返回因此新进入配速中的额度组
 func (p *Pool) SetQuota(id string, summary antigravity.QuotaSummary) []string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -308,7 +309,7 @@ func (p *Pool) SetQuota(id string, summary antigravity.QuotaSummary) []string {
 	return entered
 }
 
-// ReplayQuota 按读取时刻重放账本中账户的额度读取以重建窗口内花费；账户已有读数时不重放，以免旧读数覆盖现行基线
+// ReplayQuota 按读取时刻重放账本中账户的额度读取以重建配速水位；账户已有读数时不重放，以免旧读数覆盖现行基线
 func (p *Pool) ReplayQuota(id string, reads []QuotaRead) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -320,11 +321,11 @@ func (p *Pool) ReplayQuota(id string, reads []QuotaRead) {
 	}
 }
 
-// Pacing 设置全局额度配速：开关、配速窗口、配速比例与配速提前量的百分点
-func (p *Pool) Pacing(enabled bool, window time.Duration, percent, headroom int) {
+// Pacing 设置全局额度配速：开关、回落速率（每小时下降的百分点）、停派水位与恢复水位的百分点
+func (p *Pool) Pacing(enabled bool, rate float64, stop, resume int) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if setting := (pacingConfig{enabled, window, percent, headroom}); setting != p.pacing {
+	if setting := (pacingConfig{enabled, rate, stop, resume}); setting != p.pacing {
 		p.pacing = setting
 		p.notify()
 	}
@@ -386,13 +387,13 @@ func (p *Pool) RestorePacingPauses(saved map[string]time.Time) {
 	}
 }
 
-// PacingStatus 返回账户的额度配速状态：生效的配速窗口、配速比例与全局配速提前量，尚未到期的暂停，以及读过的每个额度组的窗口内花费、配速界线与配速中的预计恢复时刻
+// PacingStatus 返回账户的额度配速状态：生效的回落速率、停派水位与恢复水位，尚未到期的暂停，以及读过的每个额度组的配速水位与配速中的预计恢复时刻
 func (p *Pool) PacingStatus(id string) PacingStatus {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	now := p.now()
 	rule := p.rule(p.overrides[id])
-	status := PacingStatus{Enabled: rule.enabled, Window: rule.window, Percent: rule.percent, Headroom: p.pacing.headroom, Groups: make(map[string]PacingGroup)}
+	status := PacingStatus{Enabled: rule.enabled, Rate: rule.rate, Stop: int(rule.stop), Resume: int(rule.resume), Groups: make(map[string]PacingGroup)}
 	if until := p.pauses[id]; now.Before(until) {
 		status.PausedUntil = until
 	}
@@ -401,12 +402,13 @@ func (p *Pool) PacingStatus(id string) PacingStatus {
 		if _, seen := status.Groups[group]; seen {
 			continue
 		}
-		status.Groups[group] = PacingGroup{Spend: p.spend(id, group, rule.window, now), Line: rule.line, Until: p.pacedUntil(id, group, rule, now)}
+		level, until := p.pacingState(id, group, rule, now)
+		status.Groups[group] = PacingGroup{Level: level, Until: until}
 	}
 	return status
 }
 
-// record 把一次额度读取记入窗口内花费：每周额度桶的剩余比例比上次读到的低时记下下降量，不低于时只把本次读数作为之后的基线（周额度重置或补额不记负数），调用方持有 p.mu
+// record 把一次额度读取记入配速水位：每周额度桶的剩余比例比上次读到的低时记下下降量，不低于时只把本次读数作为之后的基线（周额度重置或补额不记负数），调用方持有 p.mu
 func (p *Pool) record(id string, summary antigravity.QuotaSummary, at time.Time) {
 	if p.weekly[id] == nil {
 		p.weekly[id] = make(map[string]float64)
@@ -424,60 +426,95 @@ func (p *Pool) record(id string, summary antigravity.QuotaSummary, at time.Time)
 			}
 			name := antigravity.BucketGroup(bucket.BucketID)
 			drops := slices.DeleteFunc(p.spends[id][name], func(drop spend) bool { return at.Sub(drop.at) > pacingKeep })
-			p.spends[id][name] = append(drops, spend{at: at, amount: previous - bucket.RemainingFraction})
+			p.spends[id][name] = append(drops, spend{at: at, amount: (previous - bucket.RemainingFraction) * 100})
 		}
 	}
 }
 
-// rule 返回一个覆盖在当前全局设置下生效的配速规则：配速界线为配速比例减配速提前量，提前量最多为配速比例减 1 以保证界线为正；自定义的窗口或比例无效时按跟随全局处理，调用方持有 p.mu
+// LowerPacing 把账户各额度组的配速水位一次性下调 points 个百分点，按当前时刻记一条负向下降，返回下调后各组的配速水位
+func (p *Pool) LowerPacing(id string, points float64) map[string]float64 {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	now := p.now()
+	rule := p.rule(p.overrides[id])
+	levels := make(map[string]float64)
+	if p.spends[id] == nil {
+		return levels
+	}
+	for bucket := range p.weekly[id] {
+		group := antigravity.BucketGroup(bucket)
+		drops := slices.DeleteFunc(p.spends[id][group], func(drop spend) bool { return now.Sub(drop.at) > pacingKeep })
+		p.spends[id][group] = append(drops, spend{at: now, amount: -points})
+	}
+	for bucket := range p.weekly[id] {
+		group := antigravity.BucketGroup(bucket)
+		levels[group], _ = p.level(id, group, rule, now)
+	}
+	p.notify()
+	return levels
+}
+
+// rule 返回一个覆盖在当前全局设置下生效的配速规则：自定义的回落速率、停派水位或恢复水位无效时按跟随全局处理，调用方持有 p.mu
 func (p *Pool) rule(override PacingOverride) pacingRule {
 	setting := p.pacing
-	if override.Mode == PacingCustom && override.Window >= time.Hour && override.Window <= pacingKeep && override.Percent >= 1 && override.Percent <= 100 {
-		setting.window, setting.percent = override.Window, override.Percent
+	if override.Mode == PacingCustom && override.Rate > 0 && override.Stop >= 1 && override.Stop <= 100 && override.Resume >= 0 && override.Resume < override.Stop {
+		setting.rate, setting.stop, setting.resume = override.Rate, override.Stop, override.Resume
 	}
-	line := max(setting.percent-min(setting.headroom, setting.percent-1), 1)
-	return pacingRule{enabled: setting.enabled && override.Mode != PacingOff, window: setting.window, percent: setting.percent, line: float64(line) / 100}
+	rate := setting.rate
+	if rate <= 0 {
+		rate = 1
+	}
+	return pacingRule{enabled: setting.enabled && override.Mode != PacingOff, rate: rate, stop: float64(setting.stop), resume: float64(setting.resume)}
 }
 
-// spend 返回账户某额度组在 now 之前 window 内的下降量之和，调用方持有 p.mu
-func (p *Pool) spend(id, group string, window time.Duration, now time.Time) float64 {
-	var total float64
-	since := now.Add(-window)
+// level 返回账户某额度组在 now 的配速水位与是否处于停派中：下降记录按读取时刻依次累加，记录之间按回落速率线性下降、下限 0，达到停派水位进入停派中，低于恢复水位解除，调用方持有 p.mu
+func (p *Pool) level(id, group string, rule pacingRule, now time.Time) (float64, bool) {
+	var level float64
+	var previous time.Time
+	stopped := false
 	for _, drop := range p.spends[id][group] {
-		if drop.at.After(since) {
-			total += drop.amount
+		level = decay(level, rule.rate, drop.at.Sub(previous))
+		level = roundLevel(min(max(level+drop.amount, 0), 100))
+		if level >= rule.stop {
+			stopped = true
+		} else if level < rule.resume {
+			stopped = false
 		}
+		previous = drop.at
 	}
-	return total
+	level = decay(level, rule.rate, now.Sub(previous))
+	if level < rule.resume {
+		stopped = false
+	}
+	return level, stopped
 }
 
-// recovery 返回窗口内花费降到 line 以下的最早时刻：下降记录按读取时刻依次滑出窗口，取累计花费首次低于 line 的那条记录滑出的时刻；当前花费低于 line 时返回零值
-func recovery(drops []spend, window time.Duration, line float64, now time.Time) time.Time {
-	var inside []spend
-	total := 0.0
-	since := now.Add(-window)
-	for _, drop := range drops {
-		if drop.at.After(since) {
-			inside, total = append(inside, drop), total+drop.amount
-		}
+// decay 让配速水位按回落速率线性下降，时长非正时不下降
+func decay(level, rate float64, elapsed time.Duration) float64 {
+	if elapsed <= 0 {
+		return level
 	}
-	if total < line {
-		return time.Time{}
-	}
-	for _, drop := range inside {
-		if total -= drop.amount; total < line {
-			return drop.at.Add(window)
-		}
-	}
-	return now.Add(window)
+	return roundLevel(max(0, level-rate*elapsed.Hours()))
 }
 
-// pacedUntil 返回账户某额度组配速中的预计恢复时刻：配速对该账户生效、未暂停且窗口内花费达到界线时为恢复时刻，否则为零值，调用方持有 p.mu
+// roundLevel 把配速水位四舍五入到百万分之一，避免额度比例的浮点误差让水位差一点点到不了整数界线
+func roundLevel(level float64) float64 {
+	return math.Round(level*1e6) / 1e6
+}
+
+// pacingState 返回账户某额度组在 now 的配速水位与配速中的预计恢复时刻：不在停派中、配速关闭或暂停中时恢复时刻为零值，调用方持有 p.mu
+func (p *Pool) pacingState(id, group string, rule pacingRule, now time.Time) (float64, time.Time) {
+	level, stopped := p.level(id, group, rule, now)
+	if !stopped || !rule.enabled || now.Before(p.pauses[id]) {
+		return level, time.Time{}
+	}
+	return level, now.Add(time.Duration((level - rule.resume) / rule.rate * float64(time.Hour)))
+}
+
+// pacedUntil 返回账户某额度组配速中的预计恢复时刻，不在配速中时为零值，调用方持有 p.mu
 func (p *Pool) pacedUntil(id, group string, rule pacingRule, now time.Time) time.Time {
-	if !rule.enabled || now.Before(p.pauses[id]) {
-		return time.Time{}
-	}
-	return recovery(p.spends[id][group], rule.window, rule.line, now)
+	_, until := p.pacingState(id, group, rule, now)
+	return until
 }
 
 // paced 返回账户当前配速中的额度组集合，调用方持有 p.mu

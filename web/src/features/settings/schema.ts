@@ -7,12 +7,6 @@ import type { Settings } from '@/features/settings/types'
 // goDuration 匹配 Go time.ParseDuration 接受的正数时长
 const goDuration = /^(\d+(\.\d+)?(ns|us|µs|ms|s|m|h))+$/
 
-// validPacingWindow 判断配速窗口为 1h 到 168h 的整小时时长
-function validPacingWindow(value: string) {
-  const seconds = durationSeconds(value)
-  return seconds >= 3600 && seconds <= 168 * 3600 && seconds % 3600 === 0
-}
-
 // validRememberTimeout 判断记住登录时长为 0 或不超过 2160h 的正时长
 function validRememberTimeout(value: string) {
   return value === '0' || (goDuration.test(value) && durationSeconds(value) <= 2160 * 3600)
@@ -76,10 +70,10 @@ interface SchemaMessages {
   errRememberTimeout: string
   errMediaBase: string
   errHedge: string
-  errPacingWindow: string
-  errPacingPercent: string
-  errPacingHeadroom: string
-  errPacingHeadroomBelow: string
+  errPacingRate: string
+  errPacingStop: string
+  errPacingResume: string
+  errPacingResumeBelow: string
 }
 
 // settingsSchema 与 internal/config 的 Validate 规则一致，字段名即 .env 配置项，passwordSet 表示已保存过管理密码；API_KEYS 在接入页、MODEL_MAPPING 在模型页单独保存
@@ -125,17 +119,20 @@ export function settingsSchema(m: SchemaMessages, passwordSet: boolean) {
         .min(0, m.errReserve)
         .max(99, m.errReserve),
       QUOTA_PACING: z.boolean(),
-      QUOTA_PACING_WINDOW: z.string().trim().refine(validPacingWindow, m.errPacingWindow),
-      QUOTA_PACING_PERCENT: z
-        .number({ error: m.errPacingPercent })
-        .int(m.errPacingPercent)
-        .min(1, m.errPacingPercent)
-        .max(100, m.errPacingPercent),
-      QUOTA_PACING_HEADROOM_PERCENT: z
-        .number({ error: m.errPacingHeadroom })
-        .int(m.errPacingHeadroom)
-        .min(0, m.errPacingHeadroom)
-        .max(99, m.errPacingHeadroom),
+      QUOTA_PACING_RATE: z
+        .number({ error: m.errPacingRate })
+        .min(0.5, m.errPacingRate)
+        .max(24, m.errPacingRate),
+      QUOTA_PACING_STOP_PERCENT: z
+        .number({ error: m.errPacingStop })
+        .int(m.errPacingStop)
+        .min(1, m.errPacingStop)
+        .max(100, m.errPacingStop),
+      QUOTA_PACING_RESUME_PERCENT: z
+        .number({ error: m.errPacingResume })
+        .int(m.errPacingResume)
+        .min(0, m.errPacingResume)
+        .max(99, m.errPacingResume),
       WEEKLY_QUOTA_WARMUP: z.boolean(),
       LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error']),
       LOG_FORMAT: z.enum(['json', 'text']),
@@ -157,11 +154,11 @@ export function settingsSchema(m: SchemaMessages, passwordSet: boolean) {
       if (value.ADMIN_AUTH_ENABLED && !passwordSet && !value.ADMIN_PASSWORD) {
         context.addIssue({ code: 'custom', path: ['ADMIN_PASSWORD'], message: m.errAdminPassword })
       }
-      if (value.QUOTA_PACING_HEADROOM_PERCENT >= value.QUOTA_PACING_PERCENT) {
+      if (value.QUOTA_PACING_RESUME_PERCENT >= value.QUOTA_PACING_STOP_PERCENT) {
         context.addIssue({
           code: 'custom',
-          path: ['QUOTA_PACING_HEADROOM_PERCENT'],
-          message: m.errPacingHeadroomBelow,
+          path: ['QUOTA_PACING_RESUME_PERCENT'],
+          message: m.errPacingResumeBelow,
         })
       }
     })
@@ -217,9 +214,9 @@ export function toForm(settings: Settings): SettingsForm {
     QUOTA_REFRESH_INTERVAL: v('QUOTA_REFRESH_INTERVAL'),
     QUOTA_RESERVE_PERCENT: num('QUOTA_RESERVE_PERCENT'),
     QUOTA_PACING: bool('QUOTA_PACING'),
-    QUOTA_PACING_WINDOW: v('QUOTA_PACING_WINDOW'),
-    QUOTA_PACING_PERCENT: num('QUOTA_PACING_PERCENT'),
-    QUOTA_PACING_HEADROOM_PERCENT: num('QUOTA_PACING_HEADROOM_PERCENT'),
+    QUOTA_PACING_RATE: num('QUOTA_PACING_RATE'),
+    QUOTA_PACING_STOP_PERCENT: num('QUOTA_PACING_STOP_PERCENT'),
+    QUOTA_PACING_RESUME_PERCENT: num('QUOTA_PACING_RESUME_PERCENT'),
     WEEKLY_QUOTA_WARMUP: bool('WEEKLY_QUOTA_WARMUP'),
     LOG_LEVEL: v('LOG_LEVEL') as SettingsForm['LOG_LEVEL'],
     LOG_FORMAT: v('LOG_FORMAT') as SettingsForm['LOG_FORMAT'],

@@ -15,19 +15,20 @@ import (
 
 // Transfer 是账户 JSON 中的一个账户：Email 为文件中写的邮箱，备注名、代理、优先级、启用、AI 积分、额度配速、认证方式、WIF provider 与设备档案取自本服务导出的文件（带 device.installation_id）
 type Transfer struct {
-	Email         string             `json:"email"`
-	RefreshToken  string             `json:"refresh_token"`
-	Label         string             `json:"label,omitempty"`
-	Proxy         string             `json:"proxy,omitempty"`
-	Priority      int                `json:"priority,omitempty"`
-	Enabled       *bool              `json:"enabled,omitempty"`
-	AICredits     bool               `json:"ai_credits,omitempty"`
-	PacingMode    string             `json:"pacing_mode,omitempty"`
-	PacingWindow  int                `json:"pacing_window,omitempty"`
-	PacingPercent int                `json:"pacing_percent,omitempty"`
-	AuthMethod    string             `json:"auth_method,omitempty"`
-	WIFProvider   string             `json:"wif_provider,omitempty"`
-	Device        antigravity.Device `json:"device"`
+	Email        string             `json:"email"`
+	RefreshToken string             `json:"refresh_token"`
+	Label        string             `json:"label,omitempty"`
+	Proxy        string             `json:"proxy,omitempty"`
+	Priority     int                `json:"priority,omitempty"`
+	Enabled      *bool              `json:"enabled,omitempty"`
+	AICredits    bool               `json:"ai_credits,omitempty"`
+	PacingMode   string             `json:"pacing_mode,omitempty"`
+	PacingRate   float64            `json:"pacing_rate,omitempty"`
+	PacingStop   int                `json:"pacing_stop,omitempty"`
+	PacingResume int                `json:"pacing_resume,omitempty"`
+	AuthMethod   string             `json:"auth_method,omitempty"`
+	WIFProvider  string             `json:"wif_provider,omitempty"`
+	Device       antigravity.Device `json:"device"`
 }
 
 // refreshPattern 匹配 Google OAuth refresh token
@@ -42,7 +43,7 @@ func (s *Store) Export(ids []string) []Transfer {
 			continue
 		}
 		enabled := account.Enabled
-		items = append(items, Transfer{Email: account.Email, RefreshToken: token.RefreshToken, Label: account.Label, Proxy: account.Proxy, Priority: account.Priority, Enabled: &enabled, AICredits: account.AICredits, PacingMode: account.PacingMode, PacingWindow: account.PacingWindow, PacingPercent: account.PacingPercent, AuthMethod: account.AuthMethod, WIFProvider: account.WIFProvider, Device: account.Device})
+		items = append(items, Transfer{Email: account.Email, RefreshToken: token.RefreshToken, Label: account.Label, Proxy: account.Proxy, Priority: account.Priority, Enabled: &enabled, AICredits: account.AICredits, PacingMode: account.PacingMode, PacingRate: account.PacingRate, PacingStop: account.PacingStop, PacingResume: account.PacingResume, AuthMethod: account.AuthMethod, WIFProvider: account.WIFProvider, Device: account.Device})
 	}
 	return items
 }
@@ -54,7 +55,8 @@ func (s *Store) Import(ctx context.Context, item Transfer, proxy antigravity.Pro
 			return
 		}
 		account.Label, account.Proxy, account.Priority, account.AICredits = item.Label, item.Proxy, item.Priority, item.AICredits
-		account.PacingMode, account.PacingWindow, account.PacingPercent = item.PacingMode, item.PacingWindow, item.PacingPercent
+		account.PacingMode, account.PacingRate, account.PacingStop, account.PacingResume = item.PacingMode, item.PacingRate, item.PacingStop, item.PacingResume
+		account.normalizePacing()
 		if item.Enabled != nil {
 			account.Enabled = *item.Enabled
 		}

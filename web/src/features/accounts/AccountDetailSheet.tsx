@@ -29,6 +29,7 @@ import {
   markVerifyOpened,
   quotaFailure,
   useClearCooldown,
+  useLowerPacing,
   usePausePacing,
   useQuotaRefresh,
   useResumePacing,
@@ -50,7 +51,6 @@ import type { UsageStats } from '@/features/usage/types'
 import {
   formatCompact,
   formatCost,
-  formatDuration,
   formatFullDateTime,
   formatNumber,
   formatRelative,
@@ -389,7 +389,11 @@ function ModelsBlock({ account }: { account: Account }) {
 // pauseOptions 是暂停配速可选的时长（分钟）
 const pauseOptions = [30, 60, 240, 1440] as const
 
-// PacingBlock 是账户详情中的额度配速：模式、自定义时的配速窗口与配速比例、生效设置、各额度组在配速窗口内的花费，以及暂停与恢复；选继承全局或关闭立即保存，选自定义后填数值再保存；账户、模式或生效设置变化时放弃未保存的输入
+// minRate 与 maxRate 是回落速率的取值范围（点/小时），与 internal/config 的 MinPacingRate 与 MaxPacingRate 一致
+const minRate = 0.5
+const maxRate = 24
+
+// PacingBlock 是账户详情中的额度配速：模式、自定义时的回落速率与停派、恢复水位、生效设置、各额度组的配速水位，以及暂停、恢复与下调；选继承全局或关闭立即保存，选自定义后填数值再保存；账户、模式或生效设置变化时放弃未保存的输入
 function PacingBlock({ account, now }: { account: Account; now: Date }) {
   const m = useMessages('accounts')
   const q = useMessages('quota')
@@ -398,39 +402,48 @@ function PacingBlock({ account, now }: { account: Account; now: Date }) {
   const setPacing = useSetPacing()
   const pause = usePausePacing()
   const resume = useResumePacing()
+  const lower = useLowerPacing()
   const pacing = account.pacing
   // custom 为选了自定义：显示数值与保存按钮，改回其他模式并保存后结束
   const [custom, setCustom] = useState(pacing.mode === 'custom')
-  const [hours, setHours] = useState(pacing.window_hours)
-  const [percent, setPercent] = useState(pacing.percent)
+  const [rate, setRate] = useState(pacing.rate)
+  const [stop, setStop] = useState(pacing.stop_percent)
+  const [resumeLevel, setResumeLevel] = useState(pacing.resume_percent)
   const [pauseFor, setPauseFor] = useState(String(pauseOptions[1]))
+  const [lowerBy, setLowerBy] = useState('10')
   const [confirming, setConfirming] = useState(false)
+  const [lowering, setLowering] = useState(false)
   const paused = pacingPausedUntil(account, now)
   const mode: PacingMode = custom ? 'custom' : pacing.mode
-  const headroom = formatWholePercent(pacing.headroom_percent, locale)
-  // blocked 是保存按钮不可用的原因：没有改动，或配速窗口、配速比例超出范围（配速比例须大于配速提前量）
+  // blocked 是保存按钮不可用的原因：没有改动，或回落速率、停派水位、恢复水位超出范围（恢复水位须小于停派水位）
   const blocked =
-    mode === pacing.mode && hours === pacing.window_hours && percent === pacing.percent
+    mode === pacing.mode &&
+    rate === pacing.rate &&
+    stop === pacing.stop_percent &&
+    resumeLevel === pacing.resume_percent
       ? m.pacingUnchanged
-      : !(Number.isInteger(hours) && hours >= 1 && hours <= 168)
-        ? m.pacingWindowInvalid
-        : !(
-              Number.isInteger(percent) &&
-              percent >= 1 &&
-              percent <= 100 &&
-              percent > pacing.headroom_percent
-            )
-          ? fill(m.pacingPercentInvalid, { headroom })
-          : undefined
+      : !(rate >= minRate && rate <= maxRate)
+        ? m.pacingRateInvalid
+        : !(Number.isInteger(stop) && stop >= 1 && stop <= 100)
+          ? m.pacingStopInvalid
+          : !(Number.isInteger(resumeLevel) && resumeLevel >= 0 && resumeLevel < stop)
+            ? m.pacingResumeInvalid
+            : undefined
   const duration = (minutes: number) =>
     minutes % 60 === 0
       ? fill(m.pacingHours, { hours: formatNumber(minutes / 60, locale) })
       : fill(m.pacingMinutes, { minutes: formatNumber(minutes, locale) })
   const effective = fill(m.pacingEffectiveValue, {
-    window: formatDuration(pacing.window_hours * 3_600_000, locale),
-    percent: formatWholePercent(pacing.percent, locale),
-    headroom,
+    stop: formatWholePercent(pacing.stop_percent, locale),
+    resume: formatWholePercent(pacing.resume_percent, locale),
+    rate: formatNumber(pacing.rate, locale),
   })
+  // lowerPoints 是下调幅度输入框的值，为空或超出 1 到 100 时不可提交
+  const lowerPoints = Number(lowerBy)
+  const lowerBlocked =
+    !Number.isInteger(lowerPoints) || lowerPoints < 1 || lowerPoints > 100
+      ? m.pacingLowerInvalid
+      : undefined
   return (
     <>
       <Block title={m.pacing}>
@@ -451,7 +464,7 @@ function PacingBlock({ account, now }: { account: Account; now: Date }) {
                 else
                   setPacing.mutate({
                     account,
-                    pacing: { mode: next, window_hours: 0, percent: 0 },
+                    pacing: { mode: next, rate: 0, stop_percent: 0, resume_percent: 0 },
                   })
               }}
               options={[
@@ -465,35 +478,50 @@ function PacingBlock({ account, now }: { account: Account; now: Date }) {
             <Row label={m.pacingCustom}>
               <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
                 <div className="flex items-center gap-2">
-                  <label htmlFor="account-pacing-window" className="text-sm">
-                    {m.pacingWindow}
+                  <label htmlFor="account-pacing-rate" className="text-sm">
+                    {m.pacingRate}
                   </label>
-                  <NumberInput
-                    id="account-pacing-window"
-                    value={hours}
-                    onChange={setHours}
-                    min={1}
-                    max={168}
-                    decreaseLabel={m.pacingWindowDecrease}
-                    increaseLabel={m.pacingWindowIncrease}
-                    minReason={fill(m.pacingMin, { min: 1 })}
-                    maxReason={fill(m.pacingMax, { max: 168 })}
+                  <Input
+                    id="account-pacing-rate"
+                    inputMode="decimal"
+                    className="w-16 text-center"
+                    value={Number.isNaN(rate) ? '' : String(rate)}
+                    onChange={(event) => {
+                      const text = event.target.value.replace(/[^\d.]/g, '')
+                      setRate(text === '' ? Number.NaN : Number(text))
+                    }}
                   />
                 </div>
                 <div className="flex items-center gap-2">
-                  <label htmlFor="account-pacing-percent" className="text-sm">
-                    {m.pacingPercent}
+                  <label htmlFor="account-pacing-stop" className="text-sm">
+                    {m.pacingStop}
                   </label>
                   <NumberInput
-                    id="account-pacing-percent"
-                    value={percent}
-                    onChange={setPercent}
-                    min={pacing.headroom_percent + 1}
+                    id="account-pacing-stop"
+                    value={stop}
+                    onChange={setStop}
+                    min={1}
                     max={100}
-                    decreaseLabel={m.pacingPercentDecrease}
-                    increaseLabel={m.pacingPercentIncrease}
-                    minReason={fill(m.pacingPercentMin, { headroom })}
+                    decreaseLabel={m.pacingStopDecrease}
+                    increaseLabel={m.pacingStopIncrease}
+                    minReason={fill(m.pacingMin, { min: 1 })}
                     maxReason={fill(m.pacingMax, { max: 100 })}
+                  />
+                </div>
+                <div className="flex items-center gap-2">
+                  <label htmlFor="account-pacing-resume" className="text-sm">
+                    {m.pacingResumeLevel}
+                  </label>
+                  <NumberInput
+                    id="account-pacing-resume"
+                    value={resumeLevel}
+                    onChange={setResumeLevel}
+                    min={0}
+                    max={Math.max(stop - 1, 0)}
+                    decreaseLabel={m.pacingResumeDecrease}
+                    increaseLabel={m.pacingResumeIncrease}
+                    minReason={fill(m.pacingMin, { min: 0 })}
+                    maxReason={fill(m.pacingMax, { max: Math.max(stop - 1, 0) })}
                   />
                 </div>
                 <Tooltip disabledReason={blocked}>
@@ -505,7 +533,12 @@ function PacingBlock({ account, now }: { account: Account; now: Date }) {
                     onClick={() => {
                       setPacing.mutate({
                         account,
-                        pacing: { mode: 'custom', window_hours: hours, percent },
+                        pacing: {
+                          mode: 'custom',
+                          rate,
+                          stop_percent: stop,
+                          resume_percent: resumeLevel,
+                        },
                       })
                     }}
                   >
@@ -525,9 +558,10 @@ function PacingBlock({ account, now }: { account: Account; now: Date }) {
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                 <div className="min-w-chart flex-1">
                   <PacingLine
-                    windowHours={pacing.window_hours}
                     group={group}
-                    percent={pacing.percent}
+                    rate={pacing.rate}
+                    stop={pacing.stop_percent}
+                    resume={pacing.resume_percent}
                   />
                 </div>
                 {group.paced && group.until && (
@@ -586,6 +620,36 @@ function PacingBlock({ account, now }: { account: Account; now: Date }) {
               )}
             </Row>
           )}
+          {pacing.enabled && (
+            <Row label={m.pacingLower}>
+              <div className="flex flex-wrap items-center gap-2">
+                <label htmlFor="account-pacing-lower" className="text-sm">
+                  {m.pacingLowerFor}
+                </label>
+                <Input
+                  id="account-pacing-lower"
+                  inputMode="numeric"
+                  className="w-16 text-center"
+                  value={lowerBy}
+                  onChange={(event) => {
+                    setLowerBy(event.target.value.replace(/\D/g, ''))
+                  }}
+                />
+                <Tooltip disabledReason={lowerBlocked}>
+                  <Button
+                    size="sm"
+                    disabled={lowerBlocked !== undefined}
+                    loading={lower.isPending}
+                    onClick={() => {
+                      setLowering(true)
+                    }}
+                  >
+                    {m.pacingLowerAction}
+                  </Button>
+                </Tooltip>
+              </div>
+            </Row>
+          )}
         </dl>
       </Block>
       <ConfirmActionDialog
@@ -603,6 +667,26 @@ function PacingBlock({ account, now }: { account: Account; now: Date }) {
             {
               onSuccess: () => {
                 setConfirming(false)
+              },
+            },
+          )
+        }}
+      />
+      <ConfirmActionDialog
+        open={lowering}
+        onOpenChange={setLowering}
+        title={fill(m.pacingLowerTitle, { email: account.id })}
+        description={fill(m.pacingLowerDescription, { points: lowerBy })}
+        closeLabel={app.closeDialog}
+        cancelLabel={m.cancel}
+        confirmLabel={m.pacingLowerAction}
+        loading={lower.isPending}
+        onConfirm={() => {
+          lower.mutate(
+            { account, points: lowerPoints },
+            {
+              onSuccess: () => {
+                setLowering(false)
               },
             },
           )

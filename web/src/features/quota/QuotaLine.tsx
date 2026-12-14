@@ -2,7 +2,7 @@ import { Meter } from '@/components/ui/meter'
 import { Tooltip } from '@/components/ui/tooltip'
 import type { PacingGroup } from '@/features/accounts/types'
 import { formatCountdown, quotaText, quotaTone } from '@/features/quota/quota'
-import { formatFullDateTime, formatPercent, formatWholePercent } from '@/lib/format'
+import { formatFullDateTime, formatNumber, formatPercent, formatWholePercent } from '@/lib/format'
 import { fill, useI18n, useMessages } from '@/lib/i18n'
 
 // QuotaLine 是一行额度：窗口名、比例条、剩余百分比与距重置的时间，容器窄于 200px 时倒计时换到比例条下方，悬停倒计时显示完整重置时刻；compact 时窄屏只显示窗口名与百分比
@@ -58,30 +58,32 @@ export function QuotaLine({
   )
 }
 
-// PacingLine 是额度配速的一行：配速窗口长度、比例条与窗口内花费（花费 / 配速比例），比例条在配速中时为警示色；容器窄于 200px 时花费换到比例条下方，悬停说明含义、配速中时另显示预计恢复时刻；compact 时窄屏只显示窗口长度与花费，另起一行排在额度行下方
+// PacingLine 是额度配速的一行：水位文字、按停派水位缩放的比例条与水位百分比，条上竖线标出恢复水位；停派中时为警示色，悬停说明停派与恢复水位、回落速率，停派中时另显示预计恢复时刻；compact 时窄屏隐藏比例条
 export function PacingLine({
-  windowHours,
   group,
-  percent,
+  rate,
+  stop,
+  resume,
   compact = false,
 }: {
-  windowHours: number
   group: PacingGroup
-  percent: number
+  rate: number
+  stop: number
+  resume: number
   compact?: boolean
 }) {
   const q = useMessages('quota')
   const { locale } = useI18n()
-  const window = String(windowHours) + 'h'
-  const spend = formatPercent(group.spend, locale)
-  const allowance = formatWholePercent(percent, locale)
+  const level = formatPercent(group.level / 100, locale)
   const recover = group.until ? formatFullDateTime(new Date(group.until), locale) : ''
-  const tip = fill(group.paced && recover ? q.pacingPaced : q.pacingSpent, {
-    window,
-    spend,
-    percent: allowance,
+  const tip = fill(group.paced && recover ? q.pacingLevelPaced : q.pacingLevel, {
+    level,
+    stop: formatWholePercent(stop, locale),
+    resume: formatWholePercent(resume, locale),
+    rate: formatNumber(rate, locale),
     time: recover,
   })
+  const tick = stop > 0 ? Math.min(resume / stop, 1) : 0
   return (
     <div className={'@container ' + (compact ? 'max-sm:flex-1 max-sm:basis-full' : '')}>
       <Tooltip label={tip}>
@@ -91,14 +93,21 @@ export function PacingLine({
             (compact ? 'max-sm:flex max-sm:gap-1' : '')
           }
         >
-          <span className="truncate text-foreground-muted">{window}</span>
+          <span className="truncate text-foreground-muted">{q.pacingLabel}</span>
           <span className={'contents ' + (compact ? 'max-sm:hidden' : '')}>
-            <Meter
-              thin
-              value={percent > 0 ? Math.min(group.spend / (percent / 100), 1) : 0}
-              tone={group.paced ? 'warning' : 'info'}
-              label={tip}
-            />
+            <span className="relative block min-w-0">
+              <Meter
+                thin
+                value={stop > 0 ? Math.min(group.level / stop, 1) : 0}
+                tone={group.paced ? 'warning' : 'info'}
+                label={tip}
+              />
+              <span
+                aria-hidden
+                className="pointer-events-none absolute inset-y-[-1px] w-px bg-foreground-subtle"
+                style={{ left: `${tick * 100}%` }}
+              />
+            </span>
           </span>
           <span
             className={
@@ -106,7 +115,7 @@ export function PacingLine({
               (group.paced ? 'text-warning-text' : '')
             }
           >
-            {spend} / {allowance}
+            {level}
           </span>
         </div>
       </Tooltip>

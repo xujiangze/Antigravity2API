@@ -185,32 +185,43 @@ export const messages: Catalog = {
     pacingPausedReason: 'Taktung pausiert bis {time}',
     pacing: 'Kontingent-Taktung',
     pacingHint:
-      'Wenn das Wochenkontingent, das ein Konto innerhalb eines Taktungsfensters verbraucht, „Taktungsanteil − Taktungsvorlauf“ erreicht, teilt die Zuteilung diesem Konto keine neuen Anfragen der Modelle dieser Kontingentgruppe mehr zu, bis der Verbrauch im Fenster wieder sinkt.',
+      'Wenn das Taktungsniveau eines Kontos für eine Kontingentgruppe (verbrauchte Prozentpunkte des Wochenkontingents minus stündlichem Rückgang) das Stoppniveau erreicht, teilt die Zuteilung diesem Konto keine neuen Anfragen dieser Modelle mehr zu; erst unterhalb des Freigabeniveaus wird wieder zugeteilt.',
     pacingStale:
-      'Die Kontingentdaten sind veraltet; der Verbrauch im Fenster kann zu niedrig angezeigt sein.',
+      'Die Kontingentdaten sind veraltet; das Taktungsniveau kann zu niedrig angezeigt sein.',
     pacingMode: 'Modus',
     pacingInherit: 'Globale Einstellungen übernehmen',
     pacingCustom: 'Benutzerdefiniert',
     pacingOff: 'Aus',
-    pacingWindow: 'Taktungsfenster (Stunden)',
-    pacingWindowDecrease: 'Taktungsfenster verkürzen',
-    pacingWindowIncrease: 'Taktungsfenster verlängern',
+    pacingRate: 'Rückgangsrate (Punkte/Stunde)',
+    pacingStop: 'Stoppniveau (%)',
+    pacingResumeLevel: 'Freigabeniveau (%)',
+    pacingStopDecrease: 'Stoppniveau senken',
+    pacingStopIncrease: 'Stoppniveau erhöhen',
+    pacingResumeDecrease: 'Freigabeniveau senken',
+    pacingResumeIncrease: 'Freigabeniveau erhöhen',
     pacingMin: 'Der Mindestwert ist {min}',
     pacingMax: 'Der Höchstwert ist {max}',
-    pacingWindowInvalid: 'Geben Sie eine ganze Zahl von 1 bis 168 ein',
-    pacingPercent: 'Taktungsanteil (%)',
-    pacingPercentDecrease: 'Taktungsanteil senken',
-    pacingPercentIncrease: 'Taktungsanteil erhöhen',
-    pacingPercentMin: 'Muss größer als der Taktungsvorlauf {headroom} sein',
-    pacingPercentInvalid:
-      'Geben Sie eine ganze Zahl größer als der Taktungsvorlauf {headroom} und höchstens 100 ein',
+    pacingRateInvalid: 'Geben Sie eine Zahl von 0.5 bis 24 ein',
+    pacingStopInvalid: 'Geben Sie eine ganze Zahl von 1 bis 100 ein',
+    pacingResumeInvalid: 'Geben Sie eine ganze Zahl ab 0 unterhalb des Stoppniveaus ein',
     pacingSave: 'Speichern',
     pacingUnchanged: 'Die Taktungseinstellungen wurden nicht geändert',
     pacingSaved: 'Modus der Kontingent-Taktung von {email} auf „{mode}“ gestellt',
     pacingFailed: 'Kontingent-Taktung von {email} konnte nicht gespeichert werden: {message}',
     pacingEffective: 'Gültige Einstellungen',
-    pacingEffectiveValue: '{window} / {percent}, Vorlauf {headroom}',
+    pacingEffectiveValue:
+      'Stopp bei {stop}%, Freigabe unter {resume}%, Rückgang {rate} Punkte/Stunde',
     pacingInherited: 'Globale Einstellungen übernommen: {setting}',
+    pacingLevel: 'Niveau {level}',
+    pacingLower: 'Niveau senken',
+    pacingLowerFor: 'Punkte zum Senken',
+    pacingLowerInvalid: 'Geben Sie eine ganze Zahl von 1 bis 100 ein',
+    pacingLowerAction: 'Senken',
+    pacingLowerTitle: 'Taktungsniveau von {email} senken',
+    pacingLowerDescription:
+      'Senkt das Taktungsniveau aller Kontingentgruppen auf einmal um {points} Punkte; unterhalb des Freigabeniveaus wird sofort wieder zugeteilt.',
+    pacingLowered: 'Taktungsniveau von {email} um {points} Punkte gesenkt',
+    pacingLowerFailed: 'Taktungsniveau von {email} konnte nicht gesenkt werden: {message}',
     pacingRecover: 'Wieder frei {time}',
     pacingPause: 'Pause',
     pacingPauseFor: 'Pausendauer',
@@ -905,10 +916,11 @@ export const messages: Catalog = {
     weekly: 'Woche',
     remaining: '{percent} übrig',
     resetAt: 'Zurücksetzung am {time}',
-    pacingSpent:
-      'Verbrauch im Taktungsfenster {window}: {spend} des Wochenkontingents bei einem Taktungsanteil von {percent}; neue Anfragen werden kurz vor Erreichen des Anteils nicht mehr zugeteilt',
-    pacingPaced:
-      'Verbrauch im Taktungsfenster {window}: {spend} des Wochenkontingents bei einem Taktungsanteil von {percent}; jetzt in Taktung, wieder frei {time}',
+    pacingLabel: 'Niveau',
+    pacingLevel:
+      'Taktungsniveau {level}, Stopp {stop}, Freigabe unter {resume}, Rückgang {rate} Punkte/Stunde',
+    pacingLevelPaced:
+      'Taktungsniveau {level}, Stopp {stop}, Freigabe unter {resume}, Rückgang {rate} Punkte/Stunde; gestoppt, wieder frei {time}',
   },
   quotaHistory: {
     title: 'Kontingentverlauf',
@@ -1292,16 +1304,16 @@ export const messages: Catalog = {
       'Liegt der verbleibende Anteil im 5-Stunden- oder Wochenfenster einer Kontingentgruppe eines Kontos bei oder unter diesem Prozentsatz, überspringt die Zuteilung diese Gruppe bis zum Zurücksetzen des Fensters. Bei 0 werden nur aufgebrauchte Gruppen übersprungen, und Konten mit Überziehung mit KI-Credits laufen nach Aufbrauchen des Kontingents mit Credits weiter.',
     pacing: 'Kontingent-Taktung',
     pacingHint:
-      'Wenn das Wochenkontingent, das ein Konto innerhalb eines Taktungsfensters verbraucht, „Taktungsanteil − Taktungsvorlauf“ erreicht, teilt die Zuteilung diesem Konto keine neuen Anfragen der Modelle dieser Kontingentgruppe mehr zu, bis der Verbrauch im Fenster wieder sinkt. Lässt sich pro Konto in den Kontodetails übersteuern oder abschalten.',
-    pacingWindow: 'Taktungsfenster',
-    pacingWindowHint:
-      'Die rollierende Zeitspanne, über die der Kontingentverbrauch gezählt wird, ganze Stunden von 1h bis 168h.',
-    pacingPercent: 'Taktungsanteil (%)',
-    pacingPercentHint:
-      'Der Anteil des Wochenkontingents, den jede Kontingentgruppe höchstens innerhalb eines Taktungsfensters verbrauchen darf.',
-    pacingHeadroom: 'Taktungsvorlauf (%)',
-    pacingHeadroomHint:
-      'Kontingent wird nur bei jeder Aktualisierung gelesen; der Verbrauch zwischen zwei Aktualisierungen bleibt unsichtbar. Der Vorlauf deckt diesen Teil ab, je größer er ist, desto konservativer.',
+      'Wenn das Taktungsniveau eines Kontos für eine Kontingentgruppe das Stoppniveau erreicht, teilt die Zuteilung diesem Konto keine neuen Anfragen dieser Modelle mehr zu; erst unterhalb des Freigabeniveaus wird wieder zugeteilt. Lässt sich pro Konto in den Kontodetails übersteuern oder abschalten.',
+    pacingRate: 'Rückgangsrate',
+    pacingRateHint:
+      'Um wie viele Punkte das Taktungsniveau pro Stunde sinkt – die Verbrauchsrate, die ein Konto dauerhaft halten darf.',
+    pacingStop: 'Stoppniveau (%)',
+    pacingStopHint:
+      'Ab diesem Niveau werden keine neuen Anfragen der Kontingentgruppe mehr zugeteilt.',
+    pacingResume: 'Freigabeniveau (%)',
+    pacingResumeHint:
+      'Unterhalb dieses Niveaus wird während einer Stoppung wieder zugeteilt; muss unter dem Stoppniveau liegen.',
     pacingRefreshOff:
       'Die automatische Kontingentaktualisierung ist aus; die Taktung wird nur per manueller Aktualisierung aktuell und wirkt kaum.',
     warmup: 'Wochenkontingent anstoßen',
@@ -1375,10 +1387,10 @@ export const messages: Catalog = {
     errMediaBase:
       'Geben Sie eine Adresse ein, die mit http:// oder https:// beginnt, oder lassen Sie das Feld leer.',
     errHedge: 'Geben Sie eine ganze Zahl an Sekunden ab 1 ein.',
-    errPacingWindow: 'Geben Sie eine Dauer in ganzen Stunden von 1h bis 168h ein.',
-    errPacingPercent: 'Geben Sie eine ganze Zahl von 1 bis 100 ein.',
-    errPacingHeadroom: 'Geben Sie eine ganze Zahl von 0 bis 99 ein.',
-    errPacingHeadroomBelow: 'Der Taktungsvorlauf muss kleiner als der Taktungsanteil sein.',
+    errPacingRate: 'Geben Sie eine Zahl von 0.5 bis 24 ein.',
+    errPacingStop: 'Geben Sie eine ganze Zahl von 1 bis 100 ein.',
+    errPacingResume: 'Geben Sie eine ganze Zahl von 0 bis 99 ein.',
+    errPacingResumeBelow: 'Das Freigabeniveau muss unter dem Stoppniveau liegen.',
     adminDisabled: 'Aktivieren Sie „Anmeldung für Fernzugriff verlangen“, um dies zu ändern',
     logTotalDisabled: 'Aktivieren Sie „Protokolldateien schreiben“, um dies zu ändern',
     minReason: 'Der Mindestwert ist {min}',

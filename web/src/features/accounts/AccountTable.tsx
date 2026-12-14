@@ -60,7 +60,7 @@ export interface RowActions {
   onExport: (account: Account) => void
 }
 
-// QuotaCell 显示账户一个额度组的 5 小时与每周额度，额度配速生效时下方另有一行配速窗口内的花费，compact 时窄屏各行排成一行、只显示百分比，配速行另起一行
+// QuotaCell 显示账户一个额度组的 5 小时与每周额度，额度配速生效时下方另有一行配速水位，compact 时窄屏各行排成一行、只显示百分比，水位行另起一行
 export function QuotaCell({
   account,
   group,
@@ -104,9 +104,10 @@ export function QuotaCell({
       ))}
       {pacing && (
         <PacingLine
-          windowHours={account.pacing.window_hours}
           group={pacing}
-          percent={account.pacing.percent}
+          rate={account.pacing.rate}
+          stop={account.pacing.stop_percent}
+          resume={account.pacing.resume_percent}
           compact={compact}
         />
       )}

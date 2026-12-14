@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"maps"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
@@ -73,9 +74,9 @@ var Keys = []string{
 	"QUOTA_REFRESH_INTERVAL",
 	"QUOTA_RESERVE_PERCENT",
 	"QUOTA_PACING",
-	"QUOTA_PACING_WINDOW",
-	"QUOTA_PACING_PERCENT",
-	"QUOTA_PACING_HEADROOM_PERCENT",
+	"QUOTA_PACING_RATE",
+	"QUOTA_PACING_STOP_PERCENT",
+	"QUOTA_PACING_RESUME_PERCENT",
 	"WEEKLY_QUOTA_WARMUP",
 	"LOG_LEVEL",
 	"LOG_FORMAT",
@@ -130,8 +131,14 @@ const MaxQuotaSwitchesOff = "off"
 // LogFileMB 是单个日志文件的轮转大小
 const LogFileMB = 10
 
-// MaxPacingWindow 是配速窗口与账户自定义配速窗口的上限，周额度最长计时一周，更长的窗口没有意义
-const MaxPacingWindow = 7 * 24 * time.Hour
+// MinPacingRate 与 MaxPacingRate 是回落速率的取值上下限，单位为每小时下降的百分点：更慢时 9 天的额度快照留不住水位
+const (
+	MinPacingRate = 0.5
+	MaxPacingRate = 24.0
+)
+
+// deprecatedKeys 是已废弃、加载时忽略并记入 Deprecated 的配置项
+var deprecatedKeys = []string{"QUOTA_PACING_WINDOW", "QUOTA_PACING_PERCENT", "QUOTA_PACING_HEADROOM_PERCENT"}
 
 // MaxAdminRememberTimeout 是记住登录时长的上限
 const MaxAdminRememberTimeout = 90 * 24 * time.Hour
@@ -228,18 +235,20 @@ type Config struct {
 	AdminRememberTimeout time.Duration
 	// QuotaReservePercent 是额度保留比例，额度组剩余比例不高于它时调度视为该组耗尽
 	QuotaReservePercent int
-	// QuotaPacing 为真时启用额度配速：账户在一个配速窗口内消耗的每周额度达到配速比例减配速提前量时，调度不再向它分配该额度组的新请求
+	// QuotaPacing 为真时启用额度配速：账户一个额度组的配速水位达到停派水位时，调度不再向它分配该组的新请求
 	QuotaPacing bool
-	// QuotaPacingWindow 是配速窗口的长度，为整小时
-	QuotaPacingWindow time.Duration
-	// QuotaPacingPercent 是配速比例，即一个配速窗口内每个额度组最多消耗的每周额度百分比
-	QuotaPacingPercent int
-	// QuotaPacingHeadroomPercent 是配速提前量，即为覆盖两次额度读取之间看不到的消耗而提前触发配速的百分点
-	QuotaPacingHeadroomPercent int
+	// QuotaPacingRate 是回落速率，即配速水位每小时下降的百分点
+	QuotaPacingRate float64
+	// QuotaPacingStopPercent 是停派水位，配速水位达到它时停止派发该额度组，单位为每周额度的百分点
+	QuotaPacingStopPercent int
+	// QuotaPacingResumePercent 是恢复水位，停派中只有水位低于它才恢复派发
+	QuotaPacingResumePercent int
 	// WeeklyQuotaWarmup 为真时在定时额度刷新后为周额度窗口未开始计时的账户发一次最小请求
 	WeeklyQuotaWarmup bool
 	// Invalid 是加载时取值无效、改用默认值的配置项
 	Invalid []InvalidValue
+	// Deprecated 是仍在 env 文件中出现、但已废弃且未读取的配置项
+	Deprecated []string
 	// Environment 是取自进程环境变量、覆盖 .env 的配置项
 	Environment []string
 }
@@ -288,16 +297,17 @@ func Default() Config {
 		FirstEventTimeout:          FirstEventTimeoutOff,
 		NonstreamKeepalive:         true,
 		QuotaRefreshInterval:       15 * time.Minute,
-		QuotaPacing:                true,
-		QuotaPacingWindow:          24 * time.Hour,
-		QuotaPacingPercent:         20,
-		QuotaPacingHeadroomPercent: 2,
-		LogLevel:                   "info",
-		LogFormat:                  "json",
-		LogFile:                    true,
-		LogMaxTotalMB:              500,
-		AdminUsername:              "admin",
-		AdminRememberTimeout:       30 * 24 * time.Hour,
+		// QuotaPacing 默认启用配速：每小时回落 1 个百分点，水位达到 20 个百分点停派、低于 15 个百分点恢复
+		QuotaPacing:              true,
+		QuotaPacingRate:          1,
+		QuotaPacingStopPercent:   20,
+		QuotaPacingResumePercent: 15,
+		LogLevel:                 "info",
+		LogFormat:                "json",
+		LogFile:                  true,
+		LogMaxTotalMB:            500,
+		AdminUsername:            "admin",
+		AdminRememberTimeout:     30 * 24 * time.Hour,
 	}
 }
 
@@ -312,6 +322,15 @@ func Load(path string) (Config, error) {
 		if value, ok := os.LookupEnv(key); ok {
 			values[key] = value
 			cfg.Environment = append(cfg.Environment, key)
+		}
+	}
+	for _, key := range deprecatedKeys {
+		if _, ok := values[key]; ok {
+			cfg.Deprecated = append(cfg.Deprecated, key)
+			continue
+		}
+		if _, ok := os.LookupEnv(key); ok {
+			cfg.Deprecated = append(cfg.Deprecated, key)
 		}
 	}
 	defaults := Default().Values()
@@ -369,6 +388,13 @@ func (c *Config) Set(values map[string]string) error {
 		if value, ok := values[key]; ok && err == nil {
 			if *target, err = time.ParseDuration(strings.TrimSpace(value)); err != nil {
 				err = fmt.Errorf("%s 必须是时长，例如 30s 或 2m", key)
+			}
+		}
+	}
+	number := func(key string, target *float64) {
+		if value, ok := values[key]; ok && err == nil {
+			if *target, err = strconv.ParseFloat(strings.TrimSpace(value), 64); err != nil {
+				err = fmt.Errorf("%s 必须是数字，例如 1 或 1.5", key)
 			}
 		}
 	}
@@ -455,9 +481,10 @@ func (c *Config) Set(values map[string]string) error {
 	duration("QUOTA_REFRESH_INTERVAL", &c.QuotaRefreshInterval)
 	integer("QUOTA_RESERVE_PERCENT", &c.QuotaReservePercent)
 	boolean("QUOTA_PACING", &c.QuotaPacing)
-	duration("QUOTA_PACING_WINDOW", &c.QuotaPacingWindow)
-	integer("QUOTA_PACING_PERCENT", &c.QuotaPacingPercent)
-	integer("QUOTA_PACING_HEADROOM_PERCENT", &c.QuotaPacingHeadroomPercent)
+	number("QUOTA_PACING_RATE", &c.QuotaPacingRate)
+	c.QuotaPacingRate = math.Round(c.QuotaPacingRate*10) / 10
+	integer("QUOTA_PACING_STOP_PERCENT", &c.QuotaPacingStopPercent)
+	integer("QUOTA_PACING_RESUME_PERCENT", &c.QuotaPacingResumePercent)
 	boolean("WEEKLY_QUOTA_WARMUP", &c.WeeklyQuotaWarmup)
 	text("LOG_LEVEL", &c.LogLevel)
 	c.LogLevel = strings.ToLower(c.LogLevel)
@@ -478,65 +505,65 @@ func (c *Config) Set(values map[string]string) error {
 // Values 返回各配置项的 env 文本值
 func (c Config) Values() map[string]string {
 	return map[string]string{
-		"ACCOUNT_CONCURRENCY":           strconv.Itoa(c.AccountConcurrency),
-		"ACCOUNT_SWITCH_INTERVAL":       c.AccountSwitchInterval,
-		"ADMIN_AUTH_ENABLED":            strconv.FormatBool(c.AdminAuthEnabled),
-		"ADMIN_PASSWORD":                c.AdminPassword,
-		"ADMIN_REMEMBER_TIMEOUT":        formatDuration(c.AdminRememberTimeout),
-		"ADMIN_USERNAME":                c.AdminUsername,
-		"API_KEYS":                      strings.Join(c.APIKeys, ","),
-		"API_KEY_ACCOUNTS":              formatAPIKeyAccounts(c.APIKeyAccounts),
-		"API_KEY_NAMES":                 formatAPIKeyNames(c.APIKeyNames),
-		"AUTH_DIR":                      c.AuthDir,
-		"CLIENT_SYSTEM_PROMPT":          c.ClientSystemPrompt,
-		"CLIENT_VERSION":                c.ClientVersion,
-		"FAKE_STREAM":                   strconv.FormatBool(c.FakeStream),
-		"FIRST_EVENT_HEDGE":             c.FirstEventHedge,
-		"FIRST_EVENT_HEDGE_MODELS":      strings.Join(c.FirstEventHedgeModels, ","),
-		"FIRST_EVENT_TIMEOUT":           c.FirstEventTimeout,
-		"HIDE_DOCK_ICON":                strconv.FormatBool(c.HideDockIcon),
-		"HIDE_MODELS":                   strings.Join(c.HideModels, ","),
-		"INTERCEPT_CLIENT_PROMPT":       c.InterceptClientPrompt,
-		"INTERCEPT_DEVICE_BAN_ENABLED":  strconv.FormatBool(c.InterceptDeviceBanEnabled),
-		"INTERCEPT_ENABLED":             strconv.FormatBool(c.InterceptEnabled),
-		"INTERCEPT_EXEMPT_LOOPBACK":     strconv.FormatBool(c.InterceptExemptLoopback),
-		"INTERCEPT_HARD_RULES":          c.InterceptHardRules,
-		"INTERCEPT_HARD_RULES_ENABLED":  strconv.FormatBool(c.InterceptHardRulesEnabled),
-		"INTERCEPT_REFUSAL_ENABLED":     strconv.FormatBool(c.InterceptRefusalEnabled),
-		"INTERCEPT_SIMILARITY":          strconv.Itoa(c.InterceptSimilarity),
-		"INTERCEPT_SIMILARITY_ENABLED":  strconv.FormatBool(c.InterceptSimilarityEnabled),
-		"INTERCEPT_STRIKE_LIMIT":        strconv.Itoa(c.InterceptStrikeLimit),
-		"INTERCEPT_STRIKE_WINDOW":       formatDuration(c.InterceptStrikeWindow),
-		"LISTEN":                        c.Listen,
-		"LOG_FILE":                      strconv.FormatBool(c.LogFile),
-		"LOG_FORMAT":                    c.LogFormat,
-		"LOG_LEVEL":                     c.LogLevel,
-		"LOG_MAX_TOTAL_MB":              strconv.Itoa(c.LogMaxTotalMB),
-		"MAX_ACCOUNT_SWITCHES":          strconv.Itoa(c.MaxAccountSwitches),
-		"MAX_QUOTA_SWITCHES":            c.MaxQuotaSwitches,
-		"MEDIA_BASE_URL":                c.MediaBaseURL,
-		"MEDIA_OUTPUT":                  c.MediaOutput,
-		"MODEL_ACCOUNTS":                formatAPIKeyAccounts(c.ModelAccounts),
-		"MODEL_MAPPING":                 formatModelMapping(c.ModelMapping),
-		"NONSTREAM_KEEPALIVE":           strconv.FormatBool(c.NonstreamKeepalive),
-		"OPEN_UI":                       formatOptionalBool(c.OpenUI),
-		"PREFER_LOWER_TIER_MODELS":      strings.Join(c.PreferLowerTierModels, ","),
-		"PROXY":                         c.Proxy,
-		"QUOTA_PACING":                  strconv.FormatBool(c.QuotaPacing),
-		"QUOTA_PACING_HEADROOM_PERCENT": strconv.Itoa(c.QuotaPacingHeadroomPercent),
-		"QUOTA_PACING_PERCENT":          strconv.Itoa(c.QuotaPacingPercent),
-		"QUOTA_PACING_WINDOW":           formatDuration(c.QuotaPacingWindow),
-		"QUOTA_REFRESH_INTERVAL":        formatDuration(c.QuotaRefreshInterval),
-		"QUOTA_RESERVE_PERCENT":         strconv.Itoa(c.QuotaReservePercent),
-		"REJECTED_RULES":                c.RejectedRules,
-		"REQUEST_LOG_BODIES":            strconv.FormatBool(c.RequestLogBodies),
-		"REQUEST_TIMEOUT":               formatDuration(c.RequestTimeout),
-		"ROUTING_STRATEGY":              c.RoutingStrategy,
-		"RUNTIME_DIR":                   c.RuntimeDir,
-		"SYSTEM_PROMPT":                 c.SystemPrompt,
-		"SYSTEM_PROMPT_TEMPLATE":        c.SystemPromptTemplate,
-		"SYSTEM_PROMPT_USER_TEMPLATE":   c.SystemPromptUserTemplate,
-		"WEEKLY_QUOTA_WARMUP":           strconv.FormatBool(c.WeeklyQuotaWarmup),
+		"ACCOUNT_CONCURRENCY":          strconv.Itoa(c.AccountConcurrency),
+		"ACCOUNT_SWITCH_INTERVAL":      c.AccountSwitchInterval,
+		"ADMIN_AUTH_ENABLED":           strconv.FormatBool(c.AdminAuthEnabled),
+		"ADMIN_PASSWORD":               c.AdminPassword,
+		"ADMIN_REMEMBER_TIMEOUT":       formatDuration(c.AdminRememberTimeout),
+		"ADMIN_USERNAME":               c.AdminUsername,
+		"API_KEYS":                     strings.Join(c.APIKeys, ","),
+		"API_KEY_ACCOUNTS":             formatAPIKeyAccounts(c.APIKeyAccounts),
+		"API_KEY_NAMES":                formatAPIKeyNames(c.APIKeyNames),
+		"AUTH_DIR":                     c.AuthDir,
+		"CLIENT_SYSTEM_PROMPT":         c.ClientSystemPrompt,
+		"CLIENT_VERSION":               c.ClientVersion,
+		"FAKE_STREAM":                  strconv.FormatBool(c.FakeStream),
+		"FIRST_EVENT_HEDGE":            c.FirstEventHedge,
+		"FIRST_EVENT_HEDGE_MODELS":     strings.Join(c.FirstEventHedgeModels, ","),
+		"FIRST_EVENT_TIMEOUT":          c.FirstEventTimeout,
+		"HIDE_DOCK_ICON":               strconv.FormatBool(c.HideDockIcon),
+		"HIDE_MODELS":                  strings.Join(c.HideModels, ","),
+		"INTERCEPT_CLIENT_PROMPT":      c.InterceptClientPrompt,
+		"INTERCEPT_DEVICE_BAN_ENABLED": strconv.FormatBool(c.InterceptDeviceBanEnabled),
+		"INTERCEPT_ENABLED":            strconv.FormatBool(c.InterceptEnabled),
+		"INTERCEPT_EXEMPT_LOOPBACK":    strconv.FormatBool(c.InterceptExemptLoopback),
+		"INTERCEPT_HARD_RULES":         c.InterceptHardRules,
+		"INTERCEPT_HARD_RULES_ENABLED": strconv.FormatBool(c.InterceptHardRulesEnabled),
+		"INTERCEPT_REFUSAL_ENABLED":    strconv.FormatBool(c.InterceptRefusalEnabled),
+		"INTERCEPT_SIMILARITY":         strconv.Itoa(c.InterceptSimilarity),
+		"INTERCEPT_SIMILARITY_ENABLED": strconv.FormatBool(c.InterceptSimilarityEnabled),
+		"INTERCEPT_STRIKE_LIMIT":       strconv.Itoa(c.InterceptStrikeLimit),
+		"INTERCEPT_STRIKE_WINDOW":      formatDuration(c.InterceptStrikeWindow),
+		"LISTEN":                       c.Listen,
+		"LOG_FILE":                     strconv.FormatBool(c.LogFile),
+		"LOG_FORMAT":                   c.LogFormat,
+		"LOG_LEVEL":                    c.LogLevel,
+		"LOG_MAX_TOTAL_MB":             strconv.Itoa(c.LogMaxTotalMB),
+		"MAX_ACCOUNT_SWITCHES":         strconv.Itoa(c.MaxAccountSwitches),
+		"MAX_QUOTA_SWITCHES":           c.MaxQuotaSwitches,
+		"MEDIA_BASE_URL":               c.MediaBaseURL,
+		"MEDIA_OUTPUT":                 c.MediaOutput,
+		"MODEL_ACCOUNTS":               formatAPIKeyAccounts(c.ModelAccounts),
+		"MODEL_MAPPING":                formatModelMapping(c.ModelMapping),
+		"NONSTREAM_KEEPALIVE":          strconv.FormatBool(c.NonstreamKeepalive),
+		"OPEN_UI":                      formatOptionalBool(c.OpenUI),
+		"PREFER_LOWER_TIER_MODELS":     strings.Join(c.PreferLowerTierModels, ","),
+		"PROXY":                        c.Proxy,
+		"QUOTA_PACING":                 strconv.FormatBool(c.QuotaPacing),
+		"QUOTA_PACING_RATE":            strconv.FormatFloat(c.QuotaPacingRate, 'f', -1, 64),
+		"QUOTA_PACING_RESUME_PERCENT":  strconv.Itoa(c.QuotaPacingResumePercent),
+		"QUOTA_PACING_STOP_PERCENT":    strconv.Itoa(c.QuotaPacingStopPercent),
+		"QUOTA_REFRESH_INTERVAL":       formatDuration(c.QuotaRefreshInterval),
+		"QUOTA_RESERVE_PERCENT":        strconv.Itoa(c.QuotaReservePercent),
+		"REJECTED_RULES":               c.RejectedRules,
+		"REQUEST_LOG_BODIES":           strconv.FormatBool(c.RequestLogBodies),
+		"REQUEST_TIMEOUT":              formatDuration(c.RequestTimeout),
+		"ROUTING_STRATEGY":             c.RoutingStrategy,
+		"RUNTIME_DIR":                  c.RuntimeDir,
+		"SYSTEM_PROMPT":                c.SystemPrompt,
+		"SYSTEM_PROMPT_TEMPLATE":       c.SystemPromptTemplate,
+		"SYSTEM_PROMPT_USER_TEMPLATE":  c.SystemPromptUserTemplate,
+		"WEEKLY_QUOTA_WARMUP":          strconv.FormatBool(c.WeeklyQuotaWarmup),
 	}
 }
 
@@ -717,21 +744,21 @@ var checks = []struct {
 		}
 		return nil
 	}},
-	{[]string{"QUOTA_PACING_WINDOW"}, func(c Config) error {
-		if c.QuotaPacingWindow < time.Hour || c.QuotaPacingWindow > MaxPacingWindow || c.QuotaPacingWindow%time.Hour != 0 {
-			return fmt.Errorf("QUOTA_PACING_WINDOW 必须是 1h 到 168h 的整小时时长")
+	{[]string{"QUOTA_PACING_RATE"}, func(c Config) error {
+		if c.QuotaPacingRate < MinPacingRate || c.QuotaPacingRate > MaxPacingRate {
+			return fmt.Errorf("QUOTA_PACING_RATE 必须是 %.1f 到 %.0f 之间的数字，单位为每小时下降的百分点", MinPacingRate, MaxPacingRate)
 		}
 		return nil
 	}},
-	{[]string{"QUOTA_PACING_PERCENT"}, func(c Config) error {
-		if c.QuotaPacingPercent < 1 || c.QuotaPacingPercent > 100 {
-			return fmt.Errorf("QUOTA_PACING_PERCENT 必须是 1 到 100 的整数")
+	{[]string{"QUOTA_PACING_STOP_PERCENT"}, func(c Config) error {
+		if c.QuotaPacingStopPercent < 1 || c.QuotaPacingStopPercent > 100 {
+			return fmt.Errorf("QUOTA_PACING_STOP_PERCENT 必须是 1 到 100 的整数")
 		}
 		return nil
 	}},
-	{[]string{"QUOTA_PACING_PERCENT", "QUOTA_PACING_HEADROOM_PERCENT"}, func(c Config) error {
-		if c.QuotaPacingHeadroomPercent < 0 || c.QuotaPacingHeadroomPercent >= c.QuotaPacingPercent {
-			return fmt.Errorf("QUOTA_PACING_HEADROOM_PERCENT 必须是小于 QUOTA_PACING_PERCENT 的非负整数")
+	{[]string{"QUOTA_PACING_STOP_PERCENT", "QUOTA_PACING_RESUME_PERCENT"}, func(c Config) error {
+		if c.QuotaPacingResumePercent < 0 || c.QuotaPacingResumePercent >= c.QuotaPacingStopPercent {
+			return fmt.Errorf("QUOTA_PACING_RESUME_PERCENT 必须是小于 QUOTA_PACING_STOP_PERCENT 的非负整数")
 		}
 		return nil
 	}},
@@ -1061,7 +1088,7 @@ func readEnvFile(path string) (map[string]string, error) {
 			return nil, fmt.Errorf("%s:%d 缺少等号", path, line)
 		}
 		key = strings.TrimSpace(key)
-		if !slices.Contains(Keys, key) {
+		if !slices.Contains(Keys, key) && !slices.Contains(deprecatedKeys, key) {
 			continue
 		}
 		value, err := parseEnvValue(strings.TrimSpace(raw))

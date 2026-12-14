@@ -111,9 +111,9 @@ const fieldSection: Record<keyof SettingsForm, Section> = {
   QUOTA_REFRESH_INTERVAL: 'scheduling',
   QUOTA_RESERVE_PERCENT: 'scheduling',
   QUOTA_PACING: 'scheduling',
-  QUOTA_PACING_WINDOW: 'scheduling',
-  QUOTA_PACING_PERCENT: 'scheduling',
-  QUOTA_PACING_HEADROOM_PERCENT: 'scheduling',
+  QUOTA_PACING_RATE: 'scheduling',
+  QUOTA_PACING_STOP_PERCENT: 'scheduling',
+  QUOTA_PACING_RESUME_PERCENT: 'scheduling',
   WEEKLY_QUOTA_WARMUP: 'scheduling',
   LOG_LEVEL: 'logging',
   LOG_FORMAT: 'logging',
@@ -619,11 +619,7 @@ function SettingsEditor({
   }
   // duration 是时长输入行；units 缺省为秒、分钟、小时，disabledReason 非空时禁用并在悬停时说明原因
   const duration = (
-    key:
-      | 'REQUEST_TIMEOUT'
-      | 'QUOTA_REFRESH_INTERVAL'
-      | 'QUOTA_PACING_WINDOW'
-      | 'ADMIN_REMEMBER_TIMEOUT',
+    key: 'REQUEST_TIMEOUT' | 'QUOTA_REFRESH_INTERVAL' | 'ADMIN_REMEMBER_TIMEOUT',
     label: string,
     hint: string,
     { units, disabledReason }: { units?: DurationUnits; disabledReason?: string | false } = {},
@@ -692,8 +688,8 @@ function SettingsEditor({
       | 'MAX_ACCOUNT_SWITCHES'
       | 'LOG_MAX_TOTAL_MB'
       | 'QUOTA_RESERVE_PERCENT'
-      | 'QUOTA_PACING_PERCENT'
-      | 'QUOTA_PACING_HEADROOM_PERCENT',
+      | 'QUOTA_PACING_STOP_PERCENT'
+      | 'QUOTA_PACING_RESUME_PERCENT',
     label: string,
     hint: string,
     min: number,
@@ -728,6 +724,36 @@ function SettingsEditor({
                 maxReason={fill(m.maxReason, { max })}
               />
             </Tooltip>
+          )}
+        />
+      </FormRow>,
+    )
+  // decimal 是小数输入行，用回落速率的每小时百分点
+  const decimal = (key: 'QUOTA_PACING_RATE', label: string, hint: string) =>
+    lock(
+      key,
+      <FormRow
+        id={key}
+        label={label}
+        hint={hint}
+        tag={restartTag(key)}
+        error={errors[key]?.message}
+      >
+        <Controller
+          control={form.control}
+          name={key}
+          render={({ field }) => (
+            <Input
+              {...describe(key)}
+              inputMode="decimal"
+              className="w-16 text-center"
+              value={Number.isNaN(field.value) ? '' : String(field.value)}
+              onChange={(event) => {
+                const text = event.target.value.replace(/[^\d.]/g, '')
+                field.onChange(text === '' ? Number.NaN : Number(text))
+              }}
+              onBlur={field.onBlur}
+            />
           )}
         />
       </FormRow>,
@@ -1083,9 +1109,9 @@ function SettingsEditor({
             </Callout>
           </div>
         )}
-        {duration('QUOTA_PACING_WINDOW', m.pacingWindow, m.pacingWindowHint)}
-        {number('QUOTA_PACING_PERCENT', m.pacingPercent, m.pacingPercentHint, 1, 100)}
-        {number('QUOTA_PACING_HEADROOM_PERCENT', m.pacingHeadroom, m.pacingHeadroomHint, 0, 99)}
+        {decimal('QUOTA_PACING_RATE', m.pacingRate, m.pacingRateHint)}
+        {number('QUOTA_PACING_STOP_PERCENT', m.pacingStop, m.pacingStopHint, 1, 100)}
+        {number('QUOTA_PACING_RESUME_PERCENT', m.pacingResume, m.pacingResumeHint, 0, 99)}
         {toggle('WEEKLY_QUOTA_WARMUP', m.warmup, m.warmupHint)}
         <LinkRow
           label={m.mapping}

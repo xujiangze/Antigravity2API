@@ -120,6 +120,9 @@ func Serve(ctx context.Context, live *atomic.Pointer[config.Config], deps Deps) 
 	for _, invalid := range boot.Invalid {
 		slog.Warn(fmt.Sprintf("配置项取值无效，按默认值运行 | 配置项=%s | 原因=%s", invalid.Key, invalid.Reason), "source", "service")
 	}
+	for _, key := range boot.Deprecated {
+		slog.Warn(fmt.Sprintf("配置项已废弃，不再读取 | 配置项=%s | 说明=额度配速已改为水位模型，请改用 QUOTA_PACING_RATE、QUOTA_PACING_STOP_PERCENT 与 QUOTA_PACING_RESUME_PERCENT", key), "source", "service")
+	}
 	if crashed := deps.Logger.Crashed(); crashed != "" {
 		slog.Error(fmt.Sprintf("上次运行异常退出 | 原因=%s | 记录=%s", crashed, deps.Logger.CrashPath()), "source", "service")
 	}

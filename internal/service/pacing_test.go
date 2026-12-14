@@ -9,14 +9,14 @@ import (
 	"github.com/Mag1cFall/Antigravity2API/internal/requestdb"
 )
 
-// TestPacingOverride 验证账户的配速设置转为账户池的覆盖：自定义带窗口与比例，关闭与跟随全局只带模式
+// TestPacingOverride 验证账户的配速设置转为账户池的覆盖：自定义带回落速率、停派水位与恢复水位，关闭与跟随全局只带模式
 func TestPacingOverride(t *testing.T) {
 	for name, item := range map[string]struct {
 		record auth.Account
 		want   balancer.PacingOverride
 	}{
-		"跟随全局": {auth.Account{PacingWindow: 5, PacingPercent: 9}, balancer.PacingOverride{Mode: balancer.PacingInherit}},
-		"自定义":  {auth.Account{PacingMode: auth.PacingCustom, PacingWindow: 6, PacingPercent: 10}, balancer.PacingOverride{Mode: balancer.PacingCustom, Window: 6 * time.Hour, Percent: 10}},
+		"跟随全局": {auth.Account{PacingRate: 2, PacingStop: 30, PacingResume: 10}, balancer.PacingOverride{Mode: balancer.PacingInherit}},
+		"自定义":  {auth.Account{PacingMode: auth.PacingCustom, PacingRate: 2, PacingStop: 30, PacingResume: 10}, balancer.PacingOverride{Mode: balancer.PacingCustom, Rate: 2, Stop: 30, Resume: 10}},
 		"关闭":   {auth.Account{PacingMode: auth.PacingOff}, balancer.PacingOverride{Mode: balancer.PacingOff}},
 	} {
 		if got := pacingOverride(item.record); got != item.want {

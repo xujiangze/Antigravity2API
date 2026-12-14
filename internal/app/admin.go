@@ -53,6 +53,7 @@ func (s *server) admin() http.Handler {
 	mux.HandleFunc("DELETE /api/accounts/{id}/cooldowns/{scope}", s.clearCooldown)
 	mux.HandleFunc("POST /api/accounts/{id}/pacing/pause", s.pausePacing)
 	mux.HandleFunc("DELETE /api/accounts/{id}/pacing/pause", s.resumePacing)
+	mux.HandleFunc("POST /api/accounts/{id}/pacing/lower", s.lowerPacing)
 	mux.HandleFunc("POST /api/accounts/{id}/switch", s.switchAccount)
 	mux.HandleFunc("GET /api/accounts/{id}/models", s.listAccountModels)
 	mux.HandleFunc("POST /api/accounts/import", s.importAccounts)
@@ -184,7 +185,7 @@ func (s *server) updateAccount(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if input.Pacing != nil {
-		if err := validatePacing(*input.Pacing, s.live.Load().QuotaPacingHeadroomPercent); err != nil {
+		if err := validatePacing(*input.Pacing); err != nil {
 			writeError(w, http.StatusBadRequest, "invalid_pacing", err.Error())
 			return
 		}
@@ -206,10 +207,10 @@ func (s *server) updateAccount(w http.ResponseWriter, r *http.Request) {
 			account.AICredits = *input.AICredits
 		}
 		if input.Pacing != nil {
-			account.PacingMode, account.PacingWindow, account.PacingPercent = auth.PacingInherit, 0, 0
+			account.PacingMode, account.PacingRate, account.PacingStop, account.PacingResume = auth.PacingInherit, 0, 0, 0
 			switch input.Pacing.Mode {
 			case auth.PacingCustom:
-				account.PacingMode, account.PacingWindow, account.PacingPercent = auth.PacingCustom, input.Pacing.WindowHours, input.Pacing.Percent
+				account.PacingMode, account.PacingRate, account.PacingStop, account.PacingResume = auth.PacingCustom, input.Pacing.Rate, input.Pacing.StopPercent, input.Pacing.ResumePercent
 			case auth.PacingOff:
 				account.PacingMode = auth.PacingOff
 			}
@@ -243,7 +244,7 @@ func (s *server) updateAccount(w http.ResponseWriter, r *http.Request) {
 		slog.InfoContext(r.Context(), "账户 AI 积分超额使用已设置 | 开启="+strconv.FormatBool(stored.AICredits), "source", stored.ID)
 	}
 	if input.Pacing != nil {
-		slog.InfoContext(r.Context(), fmt.Sprintf("账户配速已设置 | 模式=%s | 窗口=%dh | 比例=%d%%", input.Pacing.Mode, stored.PacingWindow, stored.PacingPercent), "source", stored.ID)
+		slog.InfoContext(r.Context(), fmt.Sprintf("账户配速已设置 | 模式=%s | 回落=%.1f点/小时 | 停派=%d%% | 恢复=%d%%", input.Pacing.Mode, stored.PacingRate, stored.PacingStop, stored.PacingResume), "source", stored.ID)
 	}
 	s.refreshLater()
 	item, _ := s.findAccount(stored.ID)

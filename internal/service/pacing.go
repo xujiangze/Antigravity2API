@@ -17,8 +17,8 @@ import (
 const (
 	// pacingPausesFile 是 RUNTIME_DIR 下保存各账户配速暂停截止时间的文件，服务重启后恢复
 	pacingPausesFile = "pacing.json"
-	// MaxPacingPause 是一次配速暂停的最长时长，与最长的配速窗口一致
-	MaxPacingPause = 7 * 24 * time.Hour
+	// MaxPacingPause 是一次配速暂停的最长时长，取账本中额度快照的保留期
+	MaxPacingPause = requestdb.QuotaRetention
 )
 
 // pacingOverride 把账户的额度配速设置转为账户池的覆盖
@@ -26,7 +26,7 @@ func pacingOverride(record auth.Account) balancer.PacingOverride {
 	override := balancer.PacingOverride{Mode: balancer.PacingInherit}
 	switch record.PacingMode {
 	case auth.PacingCustom:
-		override.Mode, override.Window, override.Percent = balancer.PacingCustom, time.Duration(record.PacingWindow)*time.Hour, record.PacingPercent
+		override.Mode, override.Rate, override.Stop, override.Resume = balancer.PacingCustom, record.PacingRate, record.PacingStop, record.PacingResume
 	case auth.PacingOff:
 		override.Mode = balancer.PacingOff
 	}
@@ -49,7 +49,7 @@ func quotaReads(snapshots []requestdb.QuotaSnapshot) []balancer.QuotaRead {
 	return reads
 }
 
-// PausePacing 把账户的额度配速暂停到 until 并保存，期间该账户照常调度、窗口内花费照常累计
+// PausePacing 把账户的额度配速暂停到 until 并保存，期间该账户照常调度、配速水位照常累计
 func (s *Service) PausePacing(ctx context.Context, id string, until time.Time) {
 	until = until.Round(0)
 	s.pool.PausePacing(id, until)
@@ -65,6 +65,20 @@ func (s *Service) ResumePacing(ctx context.Context, id string) bool {
 	s.savePacingPauses()
 	slog.InfoContext(ctx, "已恢复配速", "source", id)
 	return true
+}
+
+// LowerPacing 把账户各额度组的配速水位一次性下调 points 个百分点并记录日志，返回下调后各组的配速水位
+func (s *Service) LowerPacing(ctx context.Context, id string, points float64) map[string]float64 {
+	levels := s.pool.LowerPacing(id, points)
+	if len(levels) == 0 {
+		return levels
+	}
+	highest := 0.0
+	for _, level := range levels {
+		highest = max(highest, level)
+	}
+	slog.InfoContext(ctx, fmt.Sprintf("配速下调 | 下调=%.1f%% | 最高水位=%.1f%%", points, highest), "source", id)
+	return levels
 }
 
 // savePacingPauses 把各账户尚未到期的配速暂停写入 RUNTIME_DIR/pacing.json，同时只有一次读取与写入

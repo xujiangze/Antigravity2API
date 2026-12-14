@@ -55,7 +55,7 @@ type AccountStatus struct {
 	QuotaAt time.Time `json:"quota_at,omitzero"`
 	// Shared 按额度组列出与该账户共享额度池的其他就绪账户，家庭方案的成员共享额度池并一起冷却
 	Shared map[string][]string `json:"shared,omitempty"`
-	// Pacing 是额度配速状态：生效的配速设置、暂停与各额度组的窗口内花费
+	// Pacing 是额度配速状态：生效的配速设置、暂停与各额度组的配速水位
 	Pacing balancer.PacingStatus `json:"pacing"`
 }
 
@@ -478,7 +478,7 @@ func pace(ctx context.Context) error {
 	}
 }
 
-// Refresh 同步账户库与调度池：重放近期额度快照以重建窗口内花费并补入最近一次读数、并发初始化启用账户并清理停用或已删除账户
+// Refresh 同步账户库与调度池：重放近期额度快照以重建配速水位并补入最近一次读数、并发初始化启用账户并清理停用或已删除账户
 // 相邻账户初始化间隔 pace；规则见 docs/development.md“初始化”
 func (s *Service) Refresh(ctx context.Context) error {
 	defer s.markLaunched()
@@ -491,7 +491,7 @@ func (s *Service) Refresh(ctx context.Context) error {
 			continue
 		}
 		now := time.Now()
-		snapshots, err := s.ledger.QuotaSnapshots(ctx, now.AddDate(0, 0, -7), now, record.ID)
+		snapshots, err := s.ledger.QuotaSnapshots(ctx, now.Add(-requestdb.QuotaRetention), now, record.ID)
 		if err != nil {
 			return err
 		}
@@ -851,14 +851,16 @@ func (s *Service) quote(ctx context.Context, current *account) {
 	}
 }
 
-// setQuota 记下账户的额度摘要及读取时间，更新账户池与窗口内花费、按满额的额度组解除冷却并写入额度快照，额度组新进入配速中时记日志
+// setQuota 记下账户的额度摘要及读取时间，更新账户池与配速水位、按满额的额度组解除冷却并写入额度快照，额度组新进入配速中时记日志
 func (s *Service) setQuota(id string, summary antigravity.QuotaSummary) {
 	s.mu.Lock()
 	s.quotas[id] = quotaRead{summary: summary, at: time.Now()}
 	s.mu.Unlock()
-	for _, group := range s.pool.SetQuota(id, summary) {
-		state := s.pool.PacingStatus(id).Groups[group]
-		slog.Warn(fmt.Sprintf("账户配速 | 范围=%s | 窗口内花费=%.1f%% | 界线=%.1f%%", group, state.Spend*100, state.Line*100), "source", id)
+	if entered := s.pool.SetQuota(id, summary); len(entered) > 0 {
+		status := s.pool.PacingStatus(id)
+		for _, group := range entered {
+			slog.Warn(fmt.Sprintf("账户配速 | 范围=%s | 水位=%.1f%% | 停派=%d%% | 回落=%.1f点/小时", group, status.Groups[group].Level, status.Stop, status.Rate), "source", id)
+		}
 	}
 	if s.pool.Replenish(id, summary) {
 		s.saveCooldowns()
@@ -1001,7 +1003,7 @@ func (s *Service) shouldPollQuota(id string, now time.Time) bool {
 func (s *Service) configure(cfg *config.Config) {
 	s.pool.Configure(cfg.AccountConcurrency, cfg.RoutingStrategy == "fill-first")
 	s.pool.Reserve(float64(cfg.QuotaReservePercent) / 100)
-	s.pool.Pacing(cfg.QuotaPacing, cfg.QuotaPacingWindow, cfg.QuotaPacingPercent, cfg.QuotaPacingHeadroomPercent)
+	s.pool.Pacing(cfg.QuotaPacing, cfg.QuotaPacingRate, cfg.QuotaPacingStopPercent, cfg.QuotaPacingResumePercent)
 }
 
 // composer 返回实时配置版本、档位与客户端系统提示位置对应的 Composer，版本、档位、位置或自定义档模板变化时重建

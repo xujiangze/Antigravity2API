@@ -95,16 +95,16 @@ export function useToggleAccount() {
 // useAccountAction 调用修改单账户的接口，成功后更新列表并提示，失败时提示原因
 function useAccountAction<T extends { account: Account }>(
   request: (variables: T) => Promise<Account>,
-  success: (m: Catalog['accounts'], result: Account) => string,
+  success: (m: Catalog['accounts'], result: Account, variables: T) => string,
   failed: keyof Catalog['accounts'],
 ) {
   const m = useMessages('accounts')
   const client = useQueryClient()
   return useMutation({
     mutationFn: request,
-    onSuccess: (result) => {
+    onSuccess: (result, variables) => {
       replaceAccount(client, result)
-      toast({ tone: 'success', title: success(m, result) })
+      toast({ tone: 'success', title: success(m, result, variables) })
     },
     onError: (error, { account }) => {
       toast({
@@ -161,14 +161,15 @@ export function useSetCredits() {
   )
 }
 
-// PacingSettings 是修改账户额度配速时提交的 pacing：inherit 与 off 时 window_hours 与 percent 为 0，custom 时为 1 到 168 的整数与大于配速提前量的 1 到 100 的整数
+// PacingSettings 是修改账户额度配速时提交的 pacing：inherit 与 off 时 rate、stop_percent 与 resume_percent 为 0，custom 时为 0.5 到 24 的回落速率、1 到 100 的停派水位与小于停派水位的恢复水位
 export interface PacingSettings {
   mode: PacingMode
-  window_hours: number
-  percent: number
+  rate: number
+  stop_percent: number
+  resume_percent: number
 }
 
-// useSetPacing 设置账户的额度配速模式，自定义时带上配速窗口与配速比例
+// useSetPacing 设置账户的额度配速模式，自定义时带上回落速率、停派水位与恢复水位
 export function useSetPacing() {
   return useAccountAction(
     ({ account, pacing }: { account: Account; pacing: PacingSettings }) =>
@@ -181,6 +182,19 @@ export function useSetPacing() {
         ],
       }),
     'pacingFailed',
+  )
+}
+
+// useLowerPacing 把账户各额度组的配速水位一次性下调 points 个百分点
+export function useLowerPacing() {
+  return useAccountAction(
+    ({ account, points }: { account: Account; points: number }) =>
+      api<Account>(accountPath(account.id) + '/pacing/lower', {
+        method: 'POST',
+        json: { points },
+      }),
+    (m, result, { points }) => fill(m.pacingLowered, { email: result.id, points }),
+    'pacingLowerFailed',
   )
 }
 
