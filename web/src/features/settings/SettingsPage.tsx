@@ -1,7 +1,6 @@
 import { zodResolver } from '@hookform/resolvers/zod'
 import {
   ArrowRight,
-  ChevronDown,
   FileText,
   Gauge,
   Globe,
@@ -11,7 +10,7 @@ import {
   Server,
   ShieldCheck,
 } from 'lucide-react'
-import { type ReactNode, useEffect, useEffectEvent, useState } from 'react'
+import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from 'react'
 import { Controller, type FieldErrors, useForm, useWatch } from 'react-hook-form'
 import { Link, NavLink, useNavigate, useParams } from 'react-router'
 
@@ -23,6 +22,7 @@ import { DurationInput, durationSeconds, type DurationUnits } from '@/components
 import { FormRow } from '@/components/ui/form-row'
 import { Indicator } from '@/components/ui/indicator'
 import { Input, PasswordInput, Textarea } from '@/components/ui/input'
+import { LeaveGuard } from '@/components/ui/leave-guard'
 import { NumberInput } from '@/components/ui/number-input'
 import { PageHeader } from '@/components/ui/page'
 import { RadioGroup } from '@/components/ui/radio-group'
@@ -36,6 +36,7 @@ import { DirectoryPicker } from '@/features/files/FileBrowser'
 import { useModels } from '@/features/models/queries'
 import { kindOf } from '@/features/models/types'
 import { AboutSection } from '@/features/settings/AboutSection'
+import { setSettingsDirty } from '@/features/settings/dirty'
 import { LogoutOthersRow } from '@/features/settings/LogoutOthers'
 import {
   PromptPreviewDialog,
@@ -52,7 +53,7 @@ import {
 import { RejectedStatusRow } from '@/features/settings/RejectedRules'
 import { type SettingsForm, settingsSchema, toForm, toValues } from '@/features/settings/schema'
 import type { FirstEventLatency, Settings } from '@/features/settings/types'
-import { isDesktop } from '@/lib/desktop'
+import { isDesktop, showDockIcon } from '@/lib/desktop'
 import { formatDuration } from '@/lib/format'
 import { codeText, fill, useI18n, useMessages } from '@/lib/i18n'
 import type { Catalog } from '@/locales/zh-CN'
@@ -85,6 +86,8 @@ const fieldSection: Record<keyof SettingsForm, Section> = {
   LISTEN: 'service',
   AUTH_DIR: 'service',
   RUNTIME_DIR: 'service',
+  HIDE_DOCK_ICON: 'service',
+  CLIENT_VERSION: 'service',
   MEDIA_OUTPUT: 'service',
   MEDIA_BASE_URL: 'service',
   PROXY: 'network',
@@ -94,11 +97,15 @@ const fieldSection: Record<keyof SettingsForm, Section> = {
   CLIENT_SYSTEM_PROMPT: 'prompt',
   REJECTED_RULES: 'prompt',
   ACCOUNT_CONCURRENCY: 'scheduling',
+  MAX_ACCOUNT_SWITCHES: 'scheduling',
   ROUTING_STRATEGY: 'scheduling',
   PREFER_LOWER_TIER_MODELS: 'scheduling',
   REQUEST_TIMEOUT: 'scheduling',
   FIRST_EVENT_HEDGE: 'scheduling',
   FIRST_EVENT_HEDGE_MODELS: 'scheduling',
+  FIRST_EVENT_TIMEOUT: 'scheduling',
+  MAX_QUOTA_SWITCHES: 'scheduling',
+  ACCOUNT_SWITCH_INTERVAL: 'scheduling',
   NONSTREAM_KEEPALIVE: 'scheduling',
   FAKE_STREAM: 'scheduling',
   QUOTA_REFRESH_INTERVAL: 'scheduling',
@@ -121,6 +128,9 @@ const fieldSection: Record<keyof SettingsForm, Section> = {
 
 // restartKeys 是 internal/config 的 RestartKeys，重启服务后才生效
 const restartKeys = new Set(['LISTEN', 'AUTH_DIR', 'RUNTIME_DIR'])
+
+// macDesktop 表示页面运行在 macOS 桌面版中，只有这时显示隐藏 Dock 图标一项
+const macDesktop = isDesktop && navigator.userAgent.includes('Mac')
 
 // restartLabels 返回重启后生效的配置项在界面上的名称
 function restartLabels(m: Catalog['settings'], keys: string[]) {
@@ -293,6 +303,67 @@ function HedgeField({
   )
 }
 
+// OffNumberField 是取值为 off 或数字的设置：先选关闭或自定义，自定义时填数字；切到自定义时填入 initial
+function OffNumberField({
+  id,
+  label,
+  offLabel,
+  numberLabel,
+  value,
+  onChange,
+  onBlur,
+  min,
+  max,
+  initial,
+}: {
+  id: string
+  label: string
+  offLabel: string
+  numberLabel: string
+  value: string
+  onChange: (value: string) => void
+  onBlur: () => void
+  min: number
+  max: number
+  initial: number
+}) {
+  const m = useMessages('settings')
+  const mode = value === 'off' ? 'off' : 'custom'
+  return (
+    <div className="flex w-full flex-col gap-2">
+      <Select
+        id={id}
+        label={label}
+        value={mode}
+        onValueChange={(next) => {
+          onChange(next === 'custom' ? String(initial) : 'off')
+        }}
+        options={[
+          { value: 'off', label: offLabel },
+          { value: 'custom', label: m.hedgeCustom },
+        ]}
+      />
+      {mode === 'custom' && (
+        <NumberInput
+          aria-label={numberLabel}
+          aria-describedby={id + '-hint'}
+          value={value === '' ? Number.NaN : Number(value)}
+          onChange={(next) => {
+            onChange(Number.isNaN(next) ? '' : String(next))
+          }}
+          onBlur={onBlur}
+          min={min}
+          max={max}
+          decreaseLabel={m.decrease}
+          increaseLabel={m.increase}
+          minReason={fill(m.minReason, { min })}
+          maxReason={fill(m.maxReason, { max })}
+        />
+      )}
+    </div>
+  )
+}
+
 // SectionNav 是设置卡片左侧的分区目录，窄屏时在卡片顶部换行排列，含错误的分区带红点
 function SectionNav({ section, invalid }: { section: Section; invalid: Set<Section> }) {
   const m = useMessages('settings')
@@ -395,7 +466,6 @@ function SettingsEditor({
       'QUOTA_REFRESH_INTERVAL',
     ],
   })
-  const [remoteShown, setRemoteShown] = useState(false)
   const save = useSaveSettings()
   const invalidSections = new Set(
     Object.keys(errors)
@@ -406,15 +476,45 @@ function SettingsEditor({
   useEffect(() => {
     onInvalid(new Set(invalidKey ? (invalidKey.split(',') as Section[]) : []))
   }, [invalidKey, onInvalid])
+  const resetForm = useEffectEvent(() => {
+    form.reset()
+  })
+  useEffect(() => {
+    setSettingsDirty(dirty > 0, resetForm)
+  }, [dirty])
+  useEffect(
+    () => () => {
+      setSettingsDirty(false)
+    },
+    [],
+  )
+  const pendingFocus = useRef<string | undefined>(undefined)
+  useEffect(() => {
+    const id = pendingFocus.current
+    if (!id) return
+    const target = document.getElementById(id)
+    if (!target) return
+    pendingFocus.current = undefined
+    target.focus()
+  }, [section])
   const handleInvalid = (invalid: FieldErrors<SettingsForm>) => {
     const first = sections.find((item) =>
       Object.keys(invalid).some((key) => fieldSection[key as keyof SettingsForm] === item),
     )
-    if (first && first !== section) void navigate('/settings/' + first)
+    const firstField = first
+      ? Object.keys(invalid).find((key) => fieldSection[key as keyof SettingsForm] === first)
+      : undefined
+    if (first && first !== section) {
+      pendingFocus.current = firstField
+      void navigate('/settings/' + first)
+    } else if (firstField) {
+      document.getElementById(firstField)?.focus()
+    }
   }
   const submit = form.handleSubmit((next) => {
     save.mutate(toValues(next), {
       onSuccess: (result) => {
+        if (form.formState.dirtyFields.HIDE_DOCK_ICON) showDockIcon(!next.HIDE_DOCK_ICON)
         form.reset(toForm(result))
         toast({ tone: 'success', title: m.saved })
       },
@@ -425,6 +525,7 @@ function SettingsEditor({
   }, handleInvalid)
 
   const saveShortcut = useEffectEvent(() => {
+    if (section === 'about' || dirty === 0 || save.isPending) return
     void submit()
   })
 
@@ -557,6 +658,7 @@ function SettingsEditor({
     )
   const toggle = (
     key:
+      | 'HIDE_DOCK_ICON'
       | 'LOG_FILE'
       | 'REQUEST_LOG_BODIES'
       | 'ADMIN_AUTH_ENABLED'
@@ -587,6 +689,7 @@ function SettingsEditor({
   const number = (
     key:
       | 'ACCOUNT_CONCURRENCY'
+      | 'MAX_ACCOUNT_SWITCHES'
       | 'LOG_MAX_TOTAL_MB'
       | 'QUOTA_RESERVE_PERCENT'
       | 'QUOTA_PACING_PERCENT'
@@ -629,24 +732,79 @@ function SettingsEditor({
         />
       </FormRow>,
     )
+  const offNumber = (
+    key: 'FIRST_EVENT_TIMEOUT' | 'MAX_QUOTA_SWITCHES' | 'ACCOUNT_SWITCH_INTERVAL',
+    label: string,
+    hint: string,
+    offLabel: string,
+    numberLabel: string,
+    min: number,
+    max: number,
+    initial: number,
+  ) =>
+    lock(
+      key,
+      <FormRow
+        id={key}
+        label={label}
+        hint={hint}
+        tag={restartTag(key)}
+        error={errors[key]?.message}
+      >
+        <Controller
+          control={form.control}
+          name={key}
+          render={({ field }) => (
+            <OffNumberField
+              id={key}
+              label={label}
+              offLabel={offLabel}
+              numberLabel={numberLabel}
+              value={field.value}
+              onChange={field.onChange}
+              onBlur={field.onBlur}
+              min={min}
+              max={max}
+              initial={initial}
+            />
+          )}
+        />
+      </FormRow>,
+    )
   const keyCount = splitList(settings.values.API_KEYS).length
   const mappingCount = splitList(settings.values.MODEL_MAPPING).length
   // refreshOff 为额度自动刷新已关闭，此时额度配速只能靠手动刷新更新
   const refreshOff = durationSeconds(refreshInterval) === 0
 
-  // remoteInvalid 表示远程访问分区有配置项校验失败，此时桌面端也展开该分区
-  const remoteInvalid = [
-    errors.ADMIN_USERNAME,
-    errors.ADMIN_PASSWORD,
-    errors.ADMIN_REMEMBER_TIMEOUT,
-  ].some(Boolean)
-  const body: Record<Section, ReactNode> = {
-    about: null,
-    service: (
+  const body: Record<Section, () => ReactNode> = {
+    about: () => null,
+    service: () => (
       <>
         {text('LISTEN', m.listen, m.listenHint)}
         {text('AUTH_DIR', m.authDir, m.authDirHint, { browse: true })}
         {text('RUNTIME_DIR', m.runtimeDir, m.runtimeDirHint, { browse: true })}
+        {macDesktop && toggle('HIDE_DOCK_ICON', m.hideDock, m.hideDockHint)}
+        {lock(
+          'CLIENT_VERSION',
+          <FormRow id="CLIENT_VERSION" label={m.clientVersion} hint={m.clientVersionHint}>
+            <Controller
+              control={form.control}
+              name="CLIENT_VERSION"
+              render={({ field }) => (
+                <Select
+                  id="CLIENT_VERSION"
+                  label={m.clientVersion}
+                  value={field.value}
+                  onValueChange={field.onChange}
+                  options={[
+                    { value: '2.39.0', label: fill(m.clientVersionDefault, { version: '2.39.0' }) },
+                    { value: '2.38.0', label: '2.38.0' },
+                  ]}
+                />
+              )}
+            />
+          </FormRow>,
+        )}
         <LinkRow
           label={m.apiKeys}
           hint={m.apiKeysHint}
@@ -680,7 +838,7 @@ function SettingsEditor({
         })}
       </>
     ),
-    network: (
+    network: () => (
       <>
         {lock(
           'PROXY',
@@ -701,7 +859,7 @@ function SettingsEditor({
         <ProxyPool />
       </>
     ),
-    prompt: (
+    prompt: () => (
       <>
         <div className="flex flex-col gap-3 py-4">
           <span id="SYSTEM_PROMPT-label" className="flex items-center gap-2 text-base font-medium">
@@ -791,11 +949,16 @@ function SettingsEditor({
         )}
       </>
     ),
-    scheduling: (
+    scheduling: () => (
       <>
         {lock(
           'ROUTING_STRATEGY',
-          <FormRow id="ROUTING_STRATEGY" label={m.routing} hint={m.routingHint}>
+          <FormRow
+            id="ROUTING_STRATEGY"
+            label={m.routing}
+            hint={m.routingHint}
+            tag={restartTag('ROUTING_STRATEGY')}
+          >
             <Controller
               control={form.control}
               name="ROUTING_STRATEGY"
@@ -815,7 +978,12 @@ function SettingsEditor({
         )}
         {lock(
           'PREFER_LOWER_TIER_MODELS',
-          <FormRow id="PREFER_LOWER_TIER_MODELS" label={m.lowerTier} hint={m.lowerTierHint}>
+          <FormRow
+            id="PREFER_LOWER_TIER_MODELS"
+            label={m.lowerTier}
+            hint={m.lowerTierHint}
+            tag={restartTag('PREFER_LOWER_TIER_MODELS')}
+          >
             <Controller
               control={form.control}
               name="PREFER_LOWER_TIER_MODELS"
@@ -831,6 +999,27 @@ function SettingsEditor({
           </FormRow>,
         )}
         {number('ACCOUNT_CONCURRENCY', m.concurrency, m.concurrencyHint, 1, 64)}
+        {number('MAX_ACCOUNT_SWITCHES', m.maxSwitches, m.maxSwitchesHint, 0, 12)}
+        {offNumber(
+          'MAX_QUOTA_SWITCHES',
+          m.quotaSwitches,
+          m.quotaSwitchesHint,
+          m.quotaSwitchesOff,
+          m.quotaSwitchesCount,
+          0,
+          12,
+          3,
+        )}
+        {offNumber(
+          'ACCOUNT_SWITCH_INTERVAL',
+          m.switchInterval,
+          m.switchIntervalHint,
+          m.hedgeOff,
+          m.switchIntervalSeconds,
+          1,
+          3600,
+          5,
+        )}
         {duration('REQUEST_TIMEOUT', m.timeout, m.timeoutHint)}
         {lock(
           'FIRST_EVENT_HEDGE',
@@ -838,6 +1027,7 @@ function SettingsEditor({
             id="FIRST_EVENT_HEDGE"
             label={m.hedge}
             hint={m.hedgeHint}
+            tag={restartTag('FIRST_EVENT_HEDGE')}
             error={errors.FIRST_EVENT_HEDGE?.message}
           >
             <Controller
@@ -851,7 +1041,12 @@ function SettingsEditor({
         )}
         {lock(
           'FIRST_EVENT_HEDGE_MODELS',
-          <FormRow id="FIRST_EVENT_HEDGE_MODELS" label={m.hedgeModels} hint={m.hedgeModelsHint}>
+          <FormRow
+            id="FIRST_EVENT_HEDGE_MODELS"
+            label={m.hedgeModels}
+            hint={m.hedgeModelsHint}
+            tag={restartTag('FIRST_EVENT_HEDGE_MODELS')}
+          >
             <Controller
               control={form.control}
               name="FIRST_EVENT_HEDGE_MODELS"
@@ -865,6 +1060,16 @@ function SettingsEditor({
               )}
             />
           </FormRow>,
+        )}
+        {offNumber(
+          'FIRST_EVENT_TIMEOUT',
+          m.firstEventTimeout,
+          m.firstEventTimeoutHint,
+          m.hedgeOff,
+          m.firstEventTimeoutSeconds,
+          1,
+          3600,
+          120,
         )}
         {toggle('NONSTREAM_KEEPALIVE', m.keepalive, m.keepaliveHint)}
         {toggle('FAKE_STREAM', m.fakeStream, m.fakeStreamHint)}
@@ -891,7 +1096,7 @@ function SettingsEditor({
         />
       </>
     ),
-    logging: (
+    logging: () => (
       <>
         {lock(
           'LOG_LEVEL',
@@ -947,62 +1152,67 @@ function SettingsEditor({
         {toggle('REQUEST_LOG_BODIES', m.bodies, m.bodiesHint)}
       </>
     ),
-    remote:
-      isDesktop && !remoteShown && !remoteInvalid ? (
-        <div className="py-4">
-          <Button
-            size="sm"
-            aria-expanded={false}
-            onClick={() => {
-              setRemoteShown(true)
-            }}
+    remote: () => (
+      <>
+        {toggle('ADMIN_AUTH_ENABLED', m.adminAuth, m.adminAuthHint)}
+        {text('ADMIN_USERNAME', m.adminUser, m.adminUserHint, {
+          autoComplete: 'username',
+          disabledReason: !adminAuth && m.adminDisabled,
+        })}
+        {lock(
+          'ADMIN_PASSWORD',
+          <FormRow
+            id="ADMIN_PASSWORD"
+            label={m.adminPassword}
+            hint={m.adminPasswordHint}
+            error={errors.ADMIN_PASSWORD?.message}
           >
-            <ChevronDown size={16} aria-hidden />
-            {m.remoteShow}
-          </Button>
-        </div>
-      ) : (
-        <>
-          {toggle('ADMIN_AUTH_ENABLED', m.adminAuth, m.adminAuthHint)}
-          {text('ADMIN_USERNAME', m.adminUser, m.adminUserHint, {
-            autoComplete: 'username',
-            disabledReason: !adminAuth && m.adminDisabled,
-          })}
-          {lock(
-            'ADMIN_PASSWORD',
-            <FormRow
-              id="ADMIN_PASSWORD"
-              label={m.adminPassword}
-              hint={m.adminPasswordHint}
-              error={errors.ADMIN_PASSWORD?.message}
-            >
-              <Tooltip disabledReason={!adminAuth && m.adminDisabled}>
-                <PasswordInput
-                  {...describe('ADMIN_PASSWORD')}
-                  {...form.register('ADMIN_PASSWORD')}
-                  showLabel={m.showPassword}
-                  hideLabel={m.hidePassword}
-                  autoComplete="new-password"
-                  disabled={!adminAuth}
-                  placeholder={settings.admin_password_set ? m.adminPasswordSet : ''}
-                />
-              </Tooltip>
-            </FormRow>,
-          )}
-          {duration('ADMIN_REMEMBER_TIMEOUT', m.rememberTimeout, m.rememberTimeoutHint, {
-            units: { h: m.unitHours, d: m.unitDays },
-            disabledReason: !adminAuth && m.adminDisabled,
-          })}
-          <LogoutOthersRow />
-        </>
-      ),
+            <Tooltip disabledReason={!adminAuth && m.adminDisabled}>
+              <PasswordInput
+                {...describe('ADMIN_PASSWORD')}
+                {...form.register('ADMIN_PASSWORD')}
+                showLabel={m.showPassword}
+                hideLabel={m.hidePassword}
+                autoComplete="new-password"
+                disabled={!adminAuth}
+                placeholder={
+                  settings.admin_password_set
+                    ? m.adminPasswordSet
+                    : adminAuth
+                      ? m.errAdminPassword
+                      : ''
+                }
+              />
+            </Tooltip>
+          </FormRow>,
+        )}
+        {duration('ADMIN_REMEMBER_TIMEOUT', m.rememberTimeout, m.rememberTimeoutHint, {
+          units: { h: m.unitHours, d: m.unitDays },
+          disabledReason: !adminAuth && m.adminDisabled,
+        })}
+        <LogoutOthersRow />
+      </>
+    ),
   }
 
+  const showSaveBar = dirty > 0 || Boolean(errors.root)
+  const shortcut = navigator.userAgent.includes('Mac') ? '⌘S' : 'Ctrl S'
   return (
-    <form noValidate onSubmit={(event) => void submit(event)} aria-labelledby="settings-section">
-      {body[section]}
-      {(dirty > 0 || errors.root) && (
-        <div className="fixed inset-x-4 bottom-6 z-sticky mx-auto flex w-fit max-w-dialog-wide flex-wrap items-center justify-end gap-3 rounded-lg border border-border bg-surface py-3 pr-3 pl-4 shadow-popover">
+    <form
+      noValidate
+      onSubmit={(event) => void submit(event)}
+      aria-labelledby="settings-section"
+      className={showSaveBar ? 'pb-16' : undefined}
+    >
+      <LeaveGuard
+        dirty={dirty > 0}
+        allow={(pathname) => pathname === '/settings' || pathname.startsWith('/settings/')}
+      />
+      <div key={section} className="animate-fade-in">
+        {body[section]()}
+      </div>
+      {showSaveBar && (
+        <div className="fixed inset-x-4 bottom-6 z-sticky mx-auto flex w-fit max-w-dialog-wide animate-toast-in flex-wrap items-center justify-end gap-3 rounded-lg border border-border bg-surface py-3 pr-3 pl-4 shadow-popover">
           {errors.root ? (
             <p role="alert" className="mr-auto text-sm break-words text-error-text">
               {errors.root.message}
@@ -1020,7 +1230,7 @@ function SettingsEditor({
           >
             {m.discard}
           </Button>
-          <Tooltip label={m.save} shortcut="Ctrl S">
+          <Tooltip label={m.save} shortcut={shortcut}>
             <Button size="sm" type="submit" variant="primary" loading={save.isPending}>
               {m.save}
             </Button>

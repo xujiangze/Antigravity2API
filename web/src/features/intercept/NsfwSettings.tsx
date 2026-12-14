@@ -415,7 +415,7 @@ export function NsfwSettings({
                   type="number"
                   min={1}
                   max={50}
-                  className="w-20 h-control-sm font-mono text-xs"
+                  className="w-16 h-control-sm font-mono text-xs"
                   value={draft.medium_threshold}
                   onChange={(e) => {
                     patch({ medium_threshold: Math.max(1, Number(e.target.value) || 1) })
@@ -447,7 +447,7 @@ export function NsfwSettings({
                   type="number"
                   min={1}
                   max={100}
-                  className="w-20 h-control-sm font-mono text-xs"
+                  className="w-16 h-control-sm font-mono text-xs"
                   value={draft.high_threshold}
                   onChange={(e) => {
                     patch({ high_threshold: Math.max(1, Number(e.target.value) || 1) })
@@ -484,7 +484,7 @@ export function NsfwSettings({
                 <Select<string>
                   size="sm"
                   label={m.nsfwSimilarityLabel}
-                  className="w-24"
+                  className="w-16"
                   value={String(draft.similarity)}
                   onValueChange={(v) => {
                     patch({ similarity: Number(v) || 85 })
@@ -528,7 +528,7 @@ export function NsfwSettings({
                   type="number"
                   min={0}
                   max={50}
-                  className="w-24 h-control-sm font-mono text-xs"
+                  className="w-16 h-control-sm font-mono text-xs"
                   value={draft.user_turns}
                   onChange={(e) => {
                     patch({ user_turns: Math.max(0, Number(e.target.value) || 0) })
@@ -574,7 +574,7 @@ export function NsfwSettings({
                   type="number"
                   min={0}
                   max={200}
-                  className="w-24 h-control-sm font-mono text-xs"
+                  className="w-16 h-control-sm font-mono text-xs"
                   value={draft.tools_boost_percent}
                   onChange={(e) => {
                     patch({ tools_boost_percent: Math.max(0, Number(e.target.value) || 0) })
@@ -630,7 +630,7 @@ export function NsfwSettings({
             >
               <div className="flex flex-col gap-3">
                 <Input
-                  className="max-w-xs h-control-sm font-mono text-xs"
+                  className="max-w-field h-control-sm font-mono text-xs"
                   value={kwSearch}
                   placeholder={m.nsfwKeywordSearchPlaceholder}
                   onChange={(e) => {
@@ -801,7 +801,7 @@ export function NsfwSettings({
                     />
                     <Input
                       aria-label={m.nsfwColLabel}
-                      className="w-32 h-control-sm shrink-0 font-mono text-xs"
+                      className="w-chart h-control-sm shrink-0 font-mono text-xs"
                       value={rule.label ?? ''}
                       placeholder={m.nsfwLabelPlaceholder}
                       onChange={(e) => {
@@ -940,7 +940,7 @@ export function NsfwSettings({
                       />
                       <Input
                         aria-label={m.nsfwColLabel}
-                        className="w-44 h-control-sm font-mono text-xs"
+                        className="w-chart h-control-sm font-mono text-xs"
                         value={tpl.label ?? ''}
                         placeholder={m.nsfwLabelPlaceholder}
                         onChange={(e) => {

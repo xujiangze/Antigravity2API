@@ -101,7 +101,7 @@ function AllowPromptMissForm({ fingerprint, onDone }: { fingerprint: string; onD
             </div>
             <pre
               id="allow-prompt-text"
-              className="max-h-64 leading-5 overflow-auto rounded-md border border-border bg-muted px-3 py-2 font-mono text-xs break-words whitespace-pre-wrap"
+              className="max-h-[16rem] leading-normal overflow-auto rounded-md border border-border bg-muted px-3 py-2 font-mono text-xs break-words whitespace-pre-wrap"
             >
               {miss.data.text || '—'}
             </pre>
@@ -120,7 +120,7 @@ function AllowPromptMissForm({ fingerprint, onDone }: { fingerprint: string; onD
                 className="flex cursor-pointer items-start gap-2 rounded-md border border-border bg-surface px-3 py-2 text-xs hover:bg-hover"
               >
                 <Checkbox
-                  className="mt-0.5"
+                  className="mt-1"
                   checked={selected.includes(sentence)}
                   onCheckedChange={(checked) => {
                     setPicked(

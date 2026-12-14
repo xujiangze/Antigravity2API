@@ -52,7 +52,7 @@ export function PromptMissesTab() {
             }}
             placeholder={m.searchPromptMisses}
             clearLabel={app.clearSearch}
-            className="max-w-xs w-full"
+            className="max-w-field w-full"
           />
           <Segmented
             label={m.missStatusFilter}
@@ -117,7 +117,7 @@ export function PromptMissesTab() {
               const lastSeen = new Date(item.last_seen_at)
               return (
                 <tr key={item.fingerprint}>
-                  <Td label={m.colPrompt} className="max-w-md">
+                  <Td label={m.colPrompt} className="max-w-dialog">
                     <div className="flex flex-col gap-1">
                       <p className="line-clamp-2 text-sm break-words" title={item.preview}>
                         {item.preview || '—'}

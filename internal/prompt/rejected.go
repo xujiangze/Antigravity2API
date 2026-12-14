@@ -9,13 +9,19 @@ import (
 	"strings"
 	"sync/atomic"
 	"unicode"
-	"unicode/utf8"
 
 	"github.com/Mag1cFall/Antigravity2API/internal/antigravity"
 	"github.com/Mag1cFall/Antigravity2API/rules"
 )
 
-// Rejected 是解析后的上游拒绝句规则：上游见到即以不带 reason 的 429 拒绝请求的文字；system 与 user 的规则都匹配客户端系统提示，user 的规则另外匹配 user 轮
+// ruleSet 保存一组拒绝句正则及字面短语的 ASCII 多模式快速预筛
+type ruleSet struct {
+	regexes     []*regexp.Regexp
+	phraseRegex *regexp.Regexp
+	prefilter   *asciiAC
+}
+
+// Rejected 是解析后的上游拒绝句规则：上游见到即以不带 reason 的 429 拒绝请求的文字，system 匹配客户端系统提示，user 匹配 user 轮
 type Rejected struct {
 	// Version 是列表 `! Version:` 头的值，没有时为空
 	Version string
@@ -23,8 +29,8 @@ type Rejected struct {
 	Rules int
 	// Digest 是各份列表原文的 SHA-256
 	Digest string
-	system []*regexp.Regexp
-	user   []*regexp.Regexp
+	system ruleSet
+	user   ruleSet
 }
 
 // DefaultRejectedRules 是自定义规则（REJECTED_RULES）的默认值：常见客户端的身份句，语法同规则列表
@@ -60,78 +66,6 @@ func RejectedDigest() string {
 	return rejected.Load().Digest
 }
 
-// Sanitize 按当前生效的拒绝句规则删去客户端系统提示与 user 轮中的上游拒绝句
-func Sanitize(system string, contents []antigravity.Content) (string, []antigravity.Content) {
-	cleaned, sanitized, _ := Scan(system, contents)
-	return cleaned, sanitized
-}
-
-// Scan 按当前生效的拒绝句规则删去 system 与 contents 中的上游拒绝句，并判断删句前的 system 是否被规则识别，识别条件见 Rejected.Recognized
-// 识别与删句共用规则在 system 上的同一次匹配，不额外扫描；C 一律同时按 [system] 与 [user] 规则删句，被识别的句子一定会被删去
-func Scan(system string, contents []antigravity.Content) (string, []antigravity.Content, bool) {
-	current := rejected.Load()
-	hits := append(findMatches(current.system, system), findMatches(current.user, system)...)
-	return dropMatches(system, hits), dropUserRejected(contents, current.user), anyLong(hits, system)
-}
-
-// MinMatchRunes 是命中文字算作识别所要超过的字符数：去掉首尾空白后必须比它长
-const MinMatchRunes = 10
-
-// Recognized 判断客户端系统提示是否被当前生效的规则识别，识别条件见 Rejected 的同名方法
-func Recognized(system string) bool {
-	return rejected.Load().Recognized(system)
-}
-
-// Recognized 判断 system 是否被这份规则识别：[system] 与 [user] 的任一规则命中，且命中文字去掉首尾空白后超过 MinMatchRunes 个字符；过短的命中不算识别，免得一条很短的规则把门放得太宽
-func (r *Rejected) Recognized(system string) bool {
-	return anyLong(findMatches(r.system, system), system) || anyLong(findMatches(r.user, system), system)
-}
-
-// findMatches 返回 patterns 在 text 中的全部命中区间
-func findMatches(patterns []*regexp.Regexp, text string) [][2]int {
-	var matches [][2]int
-	for _, pattern := range patterns {
-		for _, match := range pattern.FindAllStringIndex(text, -1) {
-			matches = append(matches, [2]int{match[0], match[1]})
-		}
-	}
-	return matches
-}
-
-// anyLong 判断命中中是否有去掉首尾空白后超过 MinMatchRunes 个字符的
-func anyLong(matches [][2]int, text string) bool {
-	for _, match := range matches {
-		if utf8.RuneCountInString(strings.TrimSpace(text[match[0]:match[1]])) > MinMatchRunes {
-			return true
-		}
-	}
-	return false
-}
-
-// notableSentence 匹配只有一个标签的句子
-var notableSentence = regexp.MustCompile(`^<[^<>]*>$`)
-
-// LeadingSentences 返回 system 开头至多 count 句句子，句子边界同 dropRejected；只有空白、标点或单个标签的句子不计入
-// 供管理端从未识别的系统提示里挑一句加入自定义规则
-func LeadingSentences(system string, count int) []string {
-	var sentences []string
-	for start := 0; start < len(system) && len(sentences) < count; {
-		for start < len(system) && strings.ContainsRune(" \t\r\n", rune(system[start])) {
-			start++
-		}
-		if start == len(system) {
-			break
-		}
-		span := sentence(system, start, start)
-		raw := strings.TrimSpace(strings.TrimPrefix(system[span[0]:span[1]], listMarker.FindString(system[span[0]:span[1]])))
-		if raw != "" && !notableSentence.MatchString(raw) && strings.ContainsFunc(raw, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }) {
-			sentences = append(sentences, raw)
-		}
-		start = span[1]
-	}
-	return sentences
-}
-
 // ParseRejected 依次解析并合并多份拒绝句规则文本，列表语法见 docs/protocol.md「系统提示与 user 轮」
 // 版本只取第一份文本中的首个 `! Version:` 头
 func ParseRejected(texts ...string) (*Rejected, error) {
@@ -159,9 +93,9 @@ func ParseRejected(texts ...string) (*Rejected, error) {
 					return nil, fmt.Errorf("第 %d 份列表第 %d 行: %w", index+1, number+1, err)
 				}
 				if section == &system {
-					result.system = append(result.system, pattern)
+					result.system.regexes = append(result.system.regexes, pattern)
 				} else {
-					result.user = append(result.user, pattern)
+					result.user.regexes = append(result.user.regexes, pattern)
 				}
 				result.Rules++
 			default:
@@ -171,13 +105,53 @@ func ParseRejected(texts ...string) (*Rejected, error) {
 		}
 	}
 	if len(system) > 0 {
-		result.system = append(result.system, phrases(system...))
+		result.system.phraseRegex = phrases(system...)
+		result.system.prefilter = buildPrefilter(system)
 	}
 	if len(user) > 0 {
-		result.user = append(result.user, phrases(user...))
+		result.user.phraseRegex = phrases(user...)
+		result.user.prefilter = buildPrefilter(user)
 	}
 	result.Digest = hex.EncodeToString(hash.Sum(nil))
 	return result, nil
+}
+
+// Sanitize 按当前生效的拒绝句规则删去客户端系统提示与 user 轮中的上游拒绝句
+func Sanitize(system string, contents []antigravity.Content) (string, []antigravity.Content) {
+	cleaned, sanitized, _ := Scan(system, contents)
+	return cleaned, sanitized
+}
+
+// Scan 按当前生效的拒绝句规则删去 system 与 contents 中的上游拒绝句，返回删句后的文本与 user 轮
+// 第三个返回值仅为兼容旧调用方保留，恒为 false；客户端准入不再由删句规则判定
+func Scan(system string, contents []antigravity.Content) (string, []antigravity.Content, bool) {
+	current := rejected.Load()
+	cleaned := dropRejected(dropRejected(system, current.system), current.user)
+	return cleaned, dropUserRejected(contents, current.user), false
+}
+
+// notableSentence 匹配只有一个标签的句子
+var notableSentence = regexp.MustCompile(`^<[^<>]*>$`)
+
+// LeadingSentences 返回 system 开头至多 count 句句子，句子边界同 dropRejected；只有空白、标点或单个标签的句子不计入
+// 供管理端从未获准的系统提示里挑一句加入身份白名单
+func LeadingSentences(system string, count int) []string {
+	var sentences []string
+	for start := 0; start < len(system) && len(sentences) < count; {
+		for start < len(system) && strings.ContainsRune(" \t\r\n", rune(system[start])) {
+			start++
+		}
+		if start == len(system) {
+			break
+		}
+		span := sentence(system, start, start)
+		raw := strings.TrimSpace(strings.TrimPrefix(system[span[0]:span[1]], listMarker.FindString(system[span[0]:span[1]])))
+		if raw != "" && !notableSentence.MatchString(raw) && strings.ContainsFunc(raw, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }) {
+			sentences = append(sentences, raw)
+		}
+		start = span[1]
+	}
+	return sentences
 }
 
 // listMarker 匹配行首的缩进与列表符号
@@ -196,11 +170,130 @@ func phrases(list ...string) *regexp.Regexp {
 	return regexp.MustCompile(`(?i)` + strings.Join(alternatives, "|"))
 }
 
-// dropUserRejected 返回删去 patterns 所匹配整句后的 contents，只改 user 轮的文本，删句后为空的文本 part 一并去掉，没有匹配时原样返回
-func dropUserRejected(contents []antigravity.Content, patterns []*regexp.Regexp) []antigravity.Content {
+// acNode 是 ASCII 忽略大小写多模式自动机的一个状态节点
+type acNode struct {
+	next  [128]int32
+	match bool
+}
+
+// asciiAC 是针对纯 ASCII 锚点词编译的忽略大小写多模式 DFA，兼容 Go (?i) 的 Unicode 折叠（K→k、ſ→s）
+type asciiAC struct {
+	nodes []acNode
+}
+
+// buildPrefilter 为短语列表提取每条短语最长的纯 ASCII 词并构建多模式预筛；任一短语没有纯 ASCII 词时返回 nil
+func buildPrefilter(list []string) *asciiAC {
+	anchors := make([]string, 0, len(list))
+	for _, phrase := range list {
+		anchor := longestASCIIWord(phrase)
+		if anchor == "" {
+			return nil
+		}
+		anchors = append(anchors, anchor)
+	}
+	return newASCIIAC(anchors)
+}
+
+// longestASCIIWord 返回短语中最长的纯 ASCII 词的小写形式，没有时返回空串
+func longestASCIIWord(phrase string) string {
+	best := ""
+	for _, word := range strings.Fields(phrase) {
+		if len(word) <= len(best) || !isASCII(word) {
+			continue
+		}
+		best = strings.ToLower(word)
+	}
+	return best
+}
+
+// isASCII 判断字符串是否全部由 7 位 ASCII 字节组成
+func isASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 128 {
+			return false
+		}
+	}
+	return true
+}
+
+// newASCIIAC 用 Aho-Corasick 算法把小写 ASCII 锚点词编译为单遍确定性自动机
+func newASCIIAC(anchors []string) *asciiAC {
+	nodes := []acNode{{}}
+	for _, word := range anchors {
+		state := int32(0)
+		for i := 0; i < len(word); i++ {
+			b := word[i]
+			next := nodes[state].next[b]
+			if next == 0 {
+				next = int32(len(nodes))
+				nodes = append(nodes, acNode{})
+				nodes[state].next[b] = next
+			}
+			state = next
+		}
+		nodes[state].match = true
+	}
+	fail := make([]int32, len(nodes))
+	queue := make([]int32, 0, len(nodes))
+	for b := 0; b < 128; b++ {
+		if child := nodes[0].next[b]; child != 0 {
+			queue = append(queue, child)
+		}
+	}
+	for head := 0; head < len(queue); head++ {
+		cur := queue[head]
+		f := fail[cur]
+		if nodes[f].match {
+			nodes[cur].match = true
+		}
+		for b := 0; b < 128; b++ {
+			child := nodes[cur].next[b]
+			if child != 0 {
+				fail[child] = nodes[f].next[b]
+				queue = append(queue, child)
+			} else {
+				nodes[cur].next[b] = nodes[f].next[b]
+			}
+		}
+	}
+	return &asciiAC{nodes: nodes}
+}
+
+// contains 判断 text 是否包含任一锚点词（ASCII 忽略大小写，含 Unicode K/ſ 折叠）
+func (ac *asciiAC) contains(text string) bool {
+	nodes := ac.nodes
+	state := int32(0)
+	for i := 0; i < len(text); i++ {
+		b := text[i]
+		if b < 128 {
+			if b >= 'A' && b <= 'Z' {
+				b += 'a' - 'A'
+			}
+			state = nodes[state].next[b]
+		} else if b == 0xc5 && i+1 < len(text) && text[i+1] == 0xbf {
+			state = nodes[state].next['s']
+			i++
+		} else if b == 0xe2 && i+2 < len(text) && text[i+1] == 0x84 && text[i+2] == 0xaa {
+			state = nodes[state].next['k']
+			i += 2
+		} else {
+			state = 0
+		}
+		if nodes[state].match {
+			return true
+		}
+	}
+	return false
+}
+
+// dropUserRejected 返回删去 rules 所匹配整句后的 contents，只改 user 轮的文本，删句后为空的文本 part 一并去掉，没有匹配时原样返回
+func dropUserRejected(contents []antigravity.Content, rules ruleSet) []antigravity.Content {
+	if rules.phraseRegex == nil && len(rules.regexes) == 0 {
+		return contents
+	}
 	var dropped []antigravity.Content
 	for index, content := range contents {
-		if content.Role != antigravity.RoleUser || !slices.ContainsFunc(content.Parts, func(part antigravity.Part) bool { return matches(patterns, part.Text) }) {
+		if content.Role != antigravity.RoleUser || !slices.ContainsFunc(content.Parts, func(part antigravity.Part) bool { return matches(rules, part.Text) }) {
 			continue
 		}
 		if dropped == nil {
@@ -209,7 +302,7 @@ func dropUserRejected(contents []antigravity.Content, patterns []*regexp.Regexp)
 		parts := make([]antigravity.Part, 0, len(content.Parts))
 		for _, part := range content.Parts {
 			if part.Text != "" {
-				if part.Text = dropRejected(part.Text, patterns); part.Text == "" {
+				if part.Text = dropRejected(part.Text, rules); part.Text == "" {
 					continue
 				}
 			}
@@ -223,45 +316,43 @@ func dropUserRejected(contents []antigravity.Content, patterns []*regexp.Regexp)
 	return dropped
 }
 
-// matches 判断 text 是否含 patterns 中任一正则的匹配
-func matches(patterns []*regexp.Regexp, text string) bool {
-	return slices.ContainsFunc(patterns, func(pattern *regexp.Regexp) bool { return pattern.MatchString(text) })
+// matches 判断 text 是否含 rules 中任一正则的匹配
+func matches(rules ruleSet, text string) bool {
+	if text == "" {
+		return false
+	}
+	if rules.phraseRegex != nil && (rules.prefilter == nil || rules.prefilter.contains(text)) && rules.phraseRegex.MatchString(text) {
+		return true
+	}
+	return slices.ContainsFunc(rules.regexes, func(pattern *regexp.Regexp) bool { return pattern.MatchString(text) })
 }
 
-// dropRejected 删去 text 中含 patterns 所匹配文字的整句，其余原文不变；删去后只剩缩进与列表符号的行连同换行一起删去
-func dropRejected(text string, patterns []*regexp.Regexp) string {
-	return dropMatches(text, findMatches(patterns, text))
-}
-
-// dropMatches 删去 text 中含 hits 所在整句的文字，其余原文不变
-func dropMatches(text string, hits [][2]int) string {
-	spans := rejectedSpans(text, hits)
+// dropRejected 删去 text 中含 rules 所匹配文字的整句，其余原文不变；删去后只剩缩进与列表符号的行连同换行一起删去
+func dropRejected(text string, rules ruleSet) string {
+	if text == "" {
+		return text
+	}
+	var spans [][2]int
+	if rules.phraseRegex != nil && (rules.prefilter == nil || rules.prefilter.contains(text)) {
+		for _, match := range rules.phraseRegex.FindAllStringIndex(text, -1) {
+			spans = append(spans, sentence(text, match[0], match[1]))
+		}
+	}
+	for _, pattern := range rules.regexes {
+		for _, match := range pattern.FindAllStringIndex(text, -1) {
+			spans = append(spans, sentence(text, match[0], match[1]))
+		}
+	}
+	if len(spans) == 0 {
+		return text
+	}
+	slices.SortFunc(spans, func(a, b [2]int) int { return a[0] - b[0] })
 	var builder strings.Builder
 	last := 0
-	for _, span := range spans {
-		builder.WriteString(text[last:span[0]])
-		last = span[1]
-	}
-	builder.WriteString(text[last:])
-	return builder.String()
-}
-
-// rejectedSpans 返回 text 中含 hits 的整句的字节区间：按起点排序，相互重叠的区间已合并
-// 删去后只剩缩进与列表符号的行，区间扩到整行连同换行
-func rejectedSpans(text string, hits [][2]int) [][2]int {
-	var sentences [][2]int
-	for _, hit := range hits {
-		sentences = append(sentences, sentence(text, hit[0], hit[1]))
-	}
-	if len(sentences) == 0 {
-		return nil
-	}
-	slices.SortFunc(sentences, func(a, b [2]int) int { return a[0] - b[0] })
-	spans := make([][2]int, 0, len(sentences))
-	for index := 0; index < len(sentences); {
-		start, end := sentences[index][0], sentences[index][1]
-		for index++; index < len(sentences) && sentences[index][0] <= end; index++ {
-			end = max(end, sentences[index][1])
+	for index := 0; index < len(spans); {
+		start, end := spans[index][0], spans[index][1]
+		for index++; index < len(spans) && spans[index][0] <= end; index++ {
+			end = max(end, spans[index][1])
 		}
 		lineStart := strings.LastIndexByte(text[:start], '\n') + 1
 		lineEnd := len(text)
@@ -271,66 +362,19 @@ func rejectedSpans(text string, hits [][2]int) [][2]int {
 		if listMarker.FindString(text[lineStart:start]) == text[lineStart:start] && strings.TrimSpace(text[end:lineEnd]) == "" {
 			start, end = lineStart, min(lineEnd+1, len(text))
 		}
-		spans = append(spans, [2]int{start, end})
+		start = max(start, last)
+		builder.WriteString(text[last:start])
+		last = end
 	}
-	return spans
-}
-
-// Dropped 返回这份规则的 [system] 与 [user] 部分会从 system 中删去的句子，去掉行首的列表符号与首尾空白后按原文顺序排列
-func (r *Rejected) Dropped(system string) []string {
-	var dropped []string
-	for _, span := range rejectedSpans(system, findMatches(append(slices.Clone(r.system), r.user...), system)) {
-		if text := strings.TrimSpace(strings.TrimPrefix(system[span[0]:span[1]], listMarker.FindString(system[span[0]:span[1]]))); text != "" {
-			dropped = append(dropped, text)
-		}
-	}
-	return dropped
-}
-
-// AppendRules 把 sentences 作为短语规则加进规则文本 rules 的 [system] 节：有 [user] 节时插在它之前，否则接在末尾；label 不为空时在首句前记一行 `! label` 注释
-// 句子里的空白序列压成一个空格；没有可加入的句子时返回错误
-func AppendRules(rules string, sentences []string, label string) (string, error) {
-	var added []string
-	label = strings.TrimSpace(label)
-	for _, sentence := range sentences {
-		sentence = strings.Join(strings.Fields(sentence), " ")
-		switch {
-		case sentence == "":
-		case strings.HasPrefix(sentence, "!"):
-			return "", fmt.Errorf("句子不能以 ! 开头: %.60s", sentence)
-		case len(sentence) > 2 && strings.HasPrefix(sentence, "/") && strings.HasSuffix(sentence, "/"):
-			return "", fmt.Errorf("以 / 开头结尾的句子会被当作正则: %.60s", sentence)
-		default:
-			if label != "" {
-				added = append(added, "! "+label)
-				label = ""
-			}
-			added = append(added, sentence)
-		}
-	}
-	if len(added) == 0 {
-		return "", fmt.Errorf("没有可加入自定义规则的句子")
-	}
-	lines := strings.Split(strings.TrimSuffix(rules, "\n"), "\n")
-	if rules == "" {
-		lines = nil
-	}
-	at := len(lines)
-	for index, line := range lines {
-		if strings.TrimSpace(line) == "[user]" {
-			at = index
-			break
-		}
-	}
-	lines = slices.Replace(lines, at, at, added...)
-	return strings.Join(lines, "\n"), nil
+	builder.WriteString(text[last:])
+	return builder.String()
 }
 
 // fullStops 为全角句末标点，其后不需要空白即结束一句
 var fullStops = []string{"。", "！", "？"}
 
 // sentence 返回包含 text[start:end] 的整句字节区间，句子边界规则见 docs/protocol.md「系统提示与 user 轮」
-// 句末标点包含后接空白的 .!? 与全角 。！？，CRLF 行尾落在 \r 之前
+// 句末标点包含后接空白的 .!? 与全角 。！？，CRLF 行尾落在 \r 之前；匹配文字跨越多句时区间覆盖其中全部句子
 func sentence(text string, start, end int) [2]int {
 	lineStart := strings.LastIndexByte(text[:start], '\n') + 1
 	from := lineStart + len(listMarker.FindString(text[lineStart:start]))
@@ -343,17 +387,17 @@ func sentence(text string, start, end int) [2]int {
 	for from < start && (text[from] == ' ' || text[from] == '\t') {
 		from++
 	}
-	to := len(text)
+	to, matched := len(text), start+len(strings.TrimRight(text[start:end], " \t\r\n"))
 	for index := start; index < len(text); index++ {
 		if (text[index] == '\n' || strings.HasPrefix(text[index:], "\r\n")) && index >= end {
 			to = index
 			break
 		}
-		if stop := slices.IndexFunc(fullStops, func(stop string) bool { return strings.HasPrefix(text[index:], stop) }); stop >= 0 {
+		if stop := slices.IndexFunc(fullStops, func(stop string) bool { return strings.HasPrefix(text[index:], stop) }); stop >= 0 && index+len(fullStops[stop]) >= matched {
 			to = index + len(fullStops[stop])
 			break
 		}
-		if strings.ContainsRune(".!?", rune(text[index])) && (index+1 == len(text) || strings.ContainsRune(" \t\r\n", rune(text[index+1]))) {
+		if strings.ContainsRune(".!?", rune(text[index])) && index+1 >= matched && (index+1 == len(text) || strings.ContainsRune(" \t\r\n", rune(text[index+1]))) {
 			to = index + 1
 			for to < len(text) && (text[to] == ' ' || text[to] == '\t') {
 				to++

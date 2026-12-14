@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/Mag1cFall/Antigravity2API/internal/antigravity"
 	"github.com/Mag1cFall/Antigravity2API/internal/config"
 )
 
@@ -91,6 +92,7 @@ func (s *server) saveConfig(r *http.Request, mutate func(*config.Config) error) 
 	s.deps.Overrides.Apply(&running)
 	running.Listen, running.AuthDir, running.RuntimeDir = s.boot.Listen, s.boot.AuthDir, s.boot.RuntimeDir
 	s.live.Store(&running)
+	antigravity.SetClientVersion(running.ClientVersion)
 	s.deps.Logger.SetLevel(running.LogLevel)
 	s.deps.Logger.SetFormat(running.LogFormat)
 	if err := s.deps.Logger.SetFile(running.LogFile, running.LogMaxTotalMB); err != nil {

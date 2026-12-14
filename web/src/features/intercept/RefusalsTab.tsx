@@ -55,7 +55,7 @@ export function RefusalsTab() {
             }}
             placeholder={m.searchRefusals}
             clearLabel={app.clearSearch}
-            className="max-w-xs w-full"
+            className="max-w-field w-full"
           />
           <Segmented
             label={m.trackFilter}
@@ -124,7 +124,7 @@ export function RefusalsTab() {
                   <Td label={m.colTrack}>
                     <Badge tone={badge.tone}>{badge.label}</Badge>
                   </Td>
-                  <Td label={m.colPreview} className="max-w-md">
+                  <Td label={m.colPreview} className="max-w-dialog">
                     <div className="flex flex-col gap-1">
                       <p className="line-clamp-2 text-sm break-words">{item.preview || '—'}</p>
                       <span className="font-mono text-xs text-foreground-subtle">

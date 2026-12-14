@@ -30,14 +30,8 @@ import { Switch } from '@/components/ui/switch'
 import { Table, Td, Th } from '@/components/ui/table'
 import { Tooltip } from '@/components/ui/tooltip'
 import { AccountReason, AccountStatusBadge } from '@/features/accounts/AccountStatus'
-import { quotaFailure, type QuotaRefresh } from '@/features/accounts/actions'
-import {
-  creditsShort,
-  hasPacingNote,
-  pacingLine,
-  pacingNotes,
-  statusOf,
-} from '@/features/accounts/status'
+import { type AccountTask, quotaFailure, type QuotaRefresh } from '@/features/accounts/actions'
+import { creditsShort, hasPacingNote, pacingLine, pacingNotes, statusOf } from '@/features/accounts/status'
 import { SwitchClientDialog } from '@/features/accounts/SwitchClientDialog'
 import { FamilyBadge, TierBadge } from '@/features/accounts/TierBadge'
 import type { Account } from '@/features/accounts/types'
@@ -329,10 +323,12 @@ const AccountRow = memo(function AccountRow({
   account,
   lastUsed,
   now,
+  taskNow,
   selected,
   verifying,
   refreshing,
   queued,
+  task,
   failure,
   phone,
   actions,
@@ -340,10 +336,12 @@ const AccountRow = memo(function AccountRow({
   account: Account
   lastUsed: string | undefined
   now: Date
+  taskNow: Date
   selected: boolean
   verifying: boolean
   refreshing: boolean
   queued: boolean
+  task: AccountTask | undefined
   failure: string | undefined
   phone: boolean
   actions: RowActions
@@ -379,7 +377,7 @@ const AccountRow = memo(function AccountRow({
               <div className="flex h-6 min-w-0 items-center gap-2 xl:gap-1">
                 {account.label && (
                   <Tooltip label={account.label}>
-                    <span className="max-w-[120px] min-w-8 truncate font-medium text-foreground">
+                    <span className="min-w-8 truncate font-medium text-foreground">
                       {account.label}
                     </span>
                   </Tooltip>
@@ -451,7 +449,7 @@ const AccountRow = memo(function AccountRow({
                 </Button>
               </Tooltip>
             )}
-            {refreshing && (
+            {!task && refreshing && (
               <span role="status" className="inline-flex text-foreground-muted xl:hidden">
                 <LoaderCircle size={14} aria-hidden className="animate-spin" />
                 <span className="sr-only">{fill(m.quotaRefreshingOf, { email: account.id })}</span>
@@ -480,54 +478,63 @@ const AccountRow = memo(function AccountRow({
               </Tooltip>
             )}
           </div>
+          {task && (
+            <span
+              role="status"
+              data-account-task={task.step}
+              className="inline-flex items-center gap-1 text-xs text-primary tabular-nums"
+            >
+              <LoaderCircle size={12} aria-hidden className="shrink-0 animate-spin" />
+              <span className="truncate">
+                {fill(task.step === 'verify' ? m.stepVerifyElapsed : m.stepQuotaElapsed, {
+                  seconds: Math.max(0, Math.floor((taskNow.getTime() - task.startedAt) / 1000)),
+                })}
+              </span>
+            </span>
+          )}
           {phone && (
             <span className="flex shrink-0 items-center gap-x-2">
               <TierBadge tier={account.tier} />
               {account.ai_credits && <CreditsTag account={account} />}
             </span>
           )}
-          {statusOf(account) === 'error' ? (
-            <Tooltip label={serverText(account.error ?? '')}>
-              <button
-                type="button"
-                aria-label={fill(m.errorOf, { email: account.id })}
-                className="max-w-full min-w-0 rounded-sm text-left text-xs max-sm:flex-1"
-                onClick={() => {
-                  actions.onDetails(account)
-                }}
-              >
-                <span className="line-clamp-2 max-sm:line-clamp-1">
-                  <AccountReason account={account} now={now} />
-                </span>
-              </button>
-            </Tooltip>
-          ) : statusOf(account) === 'verify' && !phone ? (
-            <div className="flex flex-wrap items-center gap-x-3 text-xs">
-              <AccountReason account={account} now={now} />
-              <button
-                type="button"
-                aria-label={fill(m.verifyActionOf, { email: account.id })}
-                disabled={verifying}
-                className="inline-flex items-center gap-1 rounded-sm font-medium text-primary hover:underline disabled:opacity-60"
-                onClick={() => {
-                  actions.onVerify(account)
-                }}
-              >
-                {verifying && <LoaderCircle size={12} aria-hidden className="animate-spin" />}
-                {m.batchVerify}
-              </button>
-            </div>
-          ) : (
-            <div
-              className={
-                (hasPacingNote(account, now) ? 'line-clamp-3' : 'line-clamp-2') +
-                ' max-w-full min-w-0 text-xs max-sm:line-clamp-1 max-sm:flex-1'
-              }
-            >
-              <AccountReason account={account} now={now} />
-            </div>
-          )}
-        </div>
+          {!task &&
+            (statusOf(account) === 'error' ? (
+              <Tooltip label={serverText(account.error ?? '')}>
+                <button
+                  type="button"
+                  aria-label={fill(m.errorOf, { email: account.id })}
+                  className="max-w-full min-w-0 rounded-sm text-left text-xs max-sm:flex-1"
+                  onClick={() => {
+                    actions.onDetails(account)
+                  }}
+                >
+                  <span className="line-clamp-2 max-sm:line-clamp-1">
+                    <AccountReason account={account} now={now} />
+                  </span>
+                </button>
+              </Tooltip>
+            ) : statusOf(account) === 'verify' && !phone ? (
+              <div className="flex flex-wrap items-center gap-x-3 text-xs">
+                <AccountReason account={account} now={now} />
+                <button
+                  type="button"
+                  aria-label={fill(m.verifyActionOf, { email: account.id })}
+                  disabled={verifying}
+                  className="inline-flex items-center gap-1 rounded-sm font-medium text-primary hover:underline disabled:opacity-60"
+                  onClick={() => {
+                    actions.onVerify(account)
+                  }}
+                >
+                  {verifying && <LoaderCircle size={12} aria-hidden className="animate-spin" />}
+                  {m.batchVerify}
+                </button>
+              </div>
+            ) : (
+              <div className="line-clamp-2 max-w-full min-w-0 text-xs max-sm:line-clamp-1 max-sm:flex-1">
+                <AccountReason account={account} now={now} />
+              </div>
+            ))}        </div>
       </Td>
       {groups.map((group) => (
         <Td key={group} className="max-sm:col-span-2">
@@ -580,18 +587,22 @@ export function AccountTable({
   accounts,
   lastUsed,
   now,
+  taskNow,
   selected,
   verifying,
   refreshing,
+  tasks,
   quotaRefresh,
   actions,
 }: {
   accounts: Account[]
   lastUsed: Map<string, string | undefined>
   now: Date
+  taskNow: Date
   selected: ReadonlySet<string>
   verifying: Set<string>
   refreshing: Set<string>
+  tasks: ReadonlyMap<string, AccountTask>
   quotaRefresh: QuotaRefresh
   actions: RowActions
 }) {
@@ -639,10 +650,12 @@ export function AccountTable({
             account={account}
             lastUsed={lastUsed.get(account.id)}
             now={now}
+            taskNow={taskNow}
             selected={selected.has(account.id)}
             verifying={verifying.has(account.id)}
             refreshing={refreshing.has(account.id)}
             queued={quotaRefresh.queued.has(account.id)}
+            task={tasks.get(account.id)}
             failure={quotaFailure(quotaRefresh, account)}
             phone={phone}
             actions={actions}

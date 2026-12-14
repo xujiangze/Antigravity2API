@@ -41,6 +41,7 @@ export interface Account {
   error?: string
   verify_url?: string
   cooldown?: Record<string, string>
+  exhausted?: Record<string, string>
   quota: QuotaBucket[]
   quota_at?: string
   shared?: Partial<Record<'gemini' | '3p', string[]>>

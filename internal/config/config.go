@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Mag1cFall/Antigravity2API/internal/antigravity"
 	"github.com/Mag1cFall/Antigravity2API/internal/intercept"
 	"github.com/Mag1cFall/Antigravity2API/internal/prompt"
 	"github.com/Mag1cFall/Antigravity2API/internal/robustio"
@@ -27,11 +28,14 @@ const File = ".env"
 // Keys 是 .env 的全部配置项，顺序即保存顺序
 var Keys = []string{
 	"LISTEN",
+	"OPEN_UI",
 	"API_KEYS",
 	"API_KEY_ACCOUNTS",
 	"API_KEY_NAMES",
 	"AUTH_DIR",
 	"RUNTIME_DIR",
+	"HIDE_DOCK_ICON",
+	"CLIENT_VERSION",
 	"PROXY",
 	"SYSTEM_PROMPT",
 	"SYSTEM_PROMPT_TEMPLATE",
@@ -50,14 +54,20 @@ var Keys = []string{
 	"INTERCEPT_EXEMPT_LOOPBACK",
 	"INTERCEPT_CLIENT_PROMPT",
 	"MODEL_MAPPING",
+	"MODEL_ACCOUNTS",
+	"HIDE_MODELS",
 	"MEDIA_OUTPUT",
 	"MEDIA_BASE_URL",
 	"ACCOUNT_CONCURRENCY",
+	"MAX_ACCOUNT_SWITCHES",
+	"MAX_QUOTA_SWITCHES",
+	"ACCOUNT_SWITCH_INTERVAL",
 	"ROUTING_STRATEGY",
 	"PREFER_LOWER_TIER_MODELS",
 	"REQUEST_TIMEOUT",
 	"FIRST_EVENT_HEDGE",
 	"FIRST_EVENT_HEDGE_MODELS",
+	"FIRST_EVENT_TIMEOUT",
 	"NONSTREAM_KEEPALIVE",
 	"FAKE_STREAM",
 	"QUOTA_REFRESH_INTERVAL",
@@ -108,6 +118,15 @@ const FirstEventHedgeOff = "off"
 // FirstEventHedgeAuto 表示按模型近期原请求首字等待的 p95 发起备用请求
 const FirstEventHedgeAuto = "auto"
 
+// FirstEventTimeoutOff 表示不限制单次尝试等待首个上游事件的时间
+const FirstEventTimeoutOff = "off"
+
+// AccountSwitchIntervalOff 表示换号前不等待最短间隔
+const AccountSwitchIntervalOff = "off"
+
+// MaxQuotaSwitchesOff 表示额度失败换号次数不限制
+const MaxQuotaSwitchesOff = "off"
+
 // LogFileMB 是单个日志文件的轮转大小
 const LogFileMB = 10
 
@@ -119,16 +138,21 @@ const MaxAdminRememberTimeout = 90 * 24 * time.Hour
 
 // Config 保存服务的全部配置
 type Config struct {
-	Listen  string
+	Listen string
+	// OpenUI 控制命令行版启动后是否用系统浏览器打开管理端，nil 表示沿用默认（无启动参数时打开）
+	OpenUI  *bool
 	APIKeys []string
 	// APIKeyAccounts 是 API key 到它可用账户的绑定，没有绑定的 key 可用全部账户
 	APIKeyAccounts map[string][]string
 	// APIKeyNames 是 API key 到备注名的映射，管理端以备注名显示该 key
-	APIKeyNames  map[string]string
-	AuthDir      string
-	RuntimeDir   string
-	Proxy        string
-	SystemPrompt string
+	APIKeyNames map[string]string
+	AuthDir     string
+	RuntimeDir  string
+	// HideDockIcon 为真时 macOS 桌面版只显示菜单栏图标，不显示 Dock 图标
+	HideDockIcon  bool
+	ClientVersion string
+	Proxy         string
+	SystemPrompt  string
 	// SystemPromptTemplate 是 custom 档的 system 模板
 	SystemPromptTemplate string
 	// SystemPromptUserTemplate 是 custom 档的 user 轮模板，为空时 user 轮不包装
@@ -161,12 +185,22 @@ type Config struct {
 	InterceptClientPrompt string
 	// ModelMapping 是客户端模型名到目录模型 ID 的映射，按书写顺序匹配
 	ModelMapping []ModelAlias
+	// ModelAccounts 是目录模型 ID 到它可用账户的绑定，没有绑定的模型可用全部账户
+	ModelAccounts map[string][]string
+	// HideModels 是不在公开 API 中提供的模型 ID
+	HideModels []string
 	// MediaOutput 是 Chat、Messages 正文与 Images url 格式中生成媒体的输出方式
 	MediaOutput string
 	// MediaBaseURL 是媒体链接使用的服务地址，为空时取请求的地址
 	MediaBaseURL       string
 	AccountConcurrency int
-	RoutingStrategy    string
+	// MaxAccountSwitches 是一个请求因额度以外的失败换账户的次数上限，0 为不换号
+	MaxAccountSwitches int
+	// MaxQuotaSwitches 是一个请求因额度失败（429）换账户的次数上限：off、0 或正整数
+	MaxQuotaSwitches string
+	// AccountSwitchInterval 是同一请求内前一个账户失败后换到下一个账户的最短间隔：off 或正整数秒
+	AccountSwitchInterval string
+	RoutingStrategy       string
 	// PreferLowerTierModels 是同优先级内先用套餐低的账户的模型 ID
 	PreferLowerTierModels []string
 	RequestTimeout        time.Duration
@@ -174,6 +208,8 @@ type Config struct {
 	FirstEventHedge string
 	// FirstEventHedgeModels 是发起备用请求的模型 ID
 	FirstEventHedgeModels []string
+	// FirstEventTimeout 是单次尝试从取得账户起等待首个上游事件的上限：off 或正整数秒
+	FirstEventTimeout string
 	// NonstreamKeepalive 为真时非流式请求等待结果期间每 10 秒写出一个换行
 	NonstreamKeepalive bool
 	// FakeStream 为真时流式请求先按非流式取得完整结果再以流式输出
@@ -224,6 +260,7 @@ func Default() Config {
 		Listen:                     "127.0.0.1:8017",
 		AuthDir:                    "auth",
 		RuntimeDir:                 "runtime",
+		ClientVersion:              antigravity.DefaultClientVersion,
 		SystemPrompt:               "full",
 		SystemPromptTemplate:       prompt.Builtins[prompt.TierMedium].System,
 		SystemPromptUserTemplate:   prompt.Builtins[prompt.TierMedium].User,
@@ -241,10 +278,14 @@ func Default() Config {
 		InterceptClientPrompt:      intercept.ClientPromptEnforce,
 		MediaOutput:                "inline",
 		AccountConcurrency:         2,
+		MaxAccountSwitches:         3,
+		MaxQuotaSwitches:           MaxQuotaSwitchesOff,
+		AccountSwitchInterval:      AccountSwitchIntervalOff,
 		RoutingStrategy:            "round-robin",
 		RequestTimeout:             5 * time.Minute,
 		FirstEventHedge:            FirstEventHedgeAuto,
 		FirstEventHedgeModels:      []string{"gemini-4-carbon", "gemini-4-argon"},
+		FirstEventTimeout:          FirstEventTimeoutOff,
 		NonstreamKeepalive:         true,
 		QuotaRefreshInterval:       15 * time.Minute,
 		QuotaPacing:                true,
@@ -332,6 +373,15 @@ func (c *Config) Set(values map[string]string) error {
 		}
 	}
 	text("LISTEN", &c.Listen)
+	if value, ok := values["OPEN_UI"]; ok && err == nil {
+		if trimmed := strings.TrimSpace(value); trimmed == "" {
+			c.OpenUI = nil
+		} else if parsed, parseErr := strconv.ParseBool(trimmed); parseErr != nil {
+			err = fmt.Errorf("OPEN_UI 必须是 true 或 false")
+		} else {
+			c.OpenUI = &parsed
+		}
+	}
 	if value, ok := values["API_KEYS"]; ok {
 		c.APIKeys = SplitList(value)
 	}
@@ -343,6 +393,8 @@ func (c *Config) Set(values map[string]string) error {
 	}
 	text("AUTH_DIR", &c.AuthDir)
 	text("RUNTIME_DIR", &c.RuntimeDir)
+	boolean("HIDE_DOCK_ICON", &c.HideDockIcon)
+	text("CLIENT_VERSION", &c.ClientVersion)
 	text("PROXY", &c.Proxy)
 	text("SYSTEM_PROMPT", &c.SystemPrompt)
 	if value, ok := values["SYSTEM_PROMPT_TEMPLATE"]; ok {
@@ -371,10 +423,21 @@ func (c *Config) Set(values map[string]string) error {
 	if value, ok := values["MODEL_MAPPING"]; ok && err == nil {
 		c.ModelMapping, err = parseModelMapping(value)
 	}
+	if value, ok := values["MODEL_ACCOUNTS"]; ok && err == nil {
+		c.ModelAccounts, err = parseModelAccounts(value)
+	}
+	if value, ok := values["HIDE_MODELS"]; ok {
+		c.HideModels = SplitList(value)
+	}
 	text("MEDIA_OUTPUT", &c.MediaOutput)
 	c.MediaOutput = strings.ToLower(c.MediaOutput)
 	text("MEDIA_BASE_URL", &c.MediaBaseURL)
 	integer("ACCOUNT_CONCURRENCY", &c.AccountConcurrency)
+	integer("MAX_ACCOUNT_SWITCHES", &c.MaxAccountSwitches)
+	text("MAX_QUOTA_SWITCHES", &c.MaxQuotaSwitches)
+	c.MaxQuotaSwitches = strings.ToLower(c.MaxQuotaSwitches)
+	text("ACCOUNT_SWITCH_INTERVAL", &c.AccountSwitchInterval)
+	c.AccountSwitchInterval = strings.ToLower(c.AccountSwitchInterval)
 	text("ROUTING_STRATEGY", &c.RoutingStrategy)
 	if value, ok := values["PREFER_LOWER_TIER_MODELS"]; ok {
 		c.PreferLowerTierModels = SplitList(value)
@@ -385,6 +448,8 @@ func (c *Config) Set(values map[string]string) error {
 	if value, ok := values["FIRST_EVENT_HEDGE_MODELS"]; ok {
 		c.FirstEventHedgeModels = SplitList(value)
 	}
+	text("FIRST_EVENT_TIMEOUT", &c.FirstEventTimeout)
+	c.FirstEventTimeout = strings.ToLower(c.FirstEventTimeout)
 	boolean("NONSTREAM_KEEPALIVE", &c.NonstreamKeepalive)
 	boolean("FAKE_STREAM", &c.FakeStream)
 	duration("QUOTA_REFRESH_INTERVAL", &c.QuotaRefreshInterval)
@@ -413,56 +478,65 @@ func (c *Config) Set(values map[string]string) error {
 // Values 返回各配置项的 env 文本值
 func (c Config) Values() map[string]string {
 	return map[string]string{
-		"LISTEN":                        c.Listen,
+		"ACCOUNT_CONCURRENCY":           strconv.Itoa(c.AccountConcurrency),
+		"ACCOUNT_SWITCH_INTERVAL":       c.AccountSwitchInterval,
+		"ADMIN_AUTH_ENABLED":            strconv.FormatBool(c.AdminAuthEnabled),
+		"ADMIN_PASSWORD":                c.AdminPassword,
+		"ADMIN_REMEMBER_TIMEOUT":        formatDuration(c.AdminRememberTimeout),
+		"ADMIN_USERNAME":                c.AdminUsername,
 		"API_KEYS":                      strings.Join(c.APIKeys, ","),
 		"API_KEY_ACCOUNTS":              formatAPIKeyAccounts(c.APIKeyAccounts),
 		"API_KEY_NAMES":                 formatAPIKeyNames(c.APIKeyNames),
 		"AUTH_DIR":                      c.AuthDir,
-		"RUNTIME_DIR":                   c.RuntimeDir,
+		"CLIENT_SYSTEM_PROMPT":          c.ClientSystemPrompt,
+		"CLIENT_VERSION":                c.ClientVersion,
+		"FAKE_STREAM":                   strconv.FormatBool(c.FakeStream),
+		"FIRST_EVENT_HEDGE":             c.FirstEventHedge,
+		"FIRST_EVENT_HEDGE_MODELS":      strings.Join(c.FirstEventHedgeModels, ","),
+		"FIRST_EVENT_TIMEOUT":           c.FirstEventTimeout,
+		"HIDE_DOCK_ICON":                strconv.FormatBool(c.HideDockIcon),
+		"HIDE_MODELS":                   strings.Join(c.HideModels, ","),
+		"INTERCEPT_CLIENT_PROMPT":       c.InterceptClientPrompt,
+		"INTERCEPT_DEVICE_BAN_ENABLED":  strconv.FormatBool(c.InterceptDeviceBanEnabled),
+		"INTERCEPT_ENABLED":             strconv.FormatBool(c.InterceptEnabled),
+		"INTERCEPT_EXEMPT_LOOPBACK":     strconv.FormatBool(c.InterceptExemptLoopback),
+		"INTERCEPT_HARD_RULES":          c.InterceptHardRules,
+		"INTERCEPT_HARD_RULES_ENABLED":  strconv.FormatBool(c.InterceptHardRulesEnabled),
+		"INTERCEPT_REFUSAL_ENABLED":     strconv.FormatBool(c.InterceptRefusalEnabled),
+		"INTERCEPT_SIMILARITY":          strconv.Itoa(c.InterceptSimilarity),
+		"INTERCEPT_SIMILARITY_ENABLED":  strconv.FormatBool(c.InterceptSimilarityEnabled),
+		"INTERCEPT_STRIKE_LIMIT":        strconv.Itoa(c.InterceptStrikeLimit),
+		"INTERCEPT_STRIKE_WINDOW":       formatDuration(c.InterceptStrikeWindow),
+		"LISTEN":                        c.Listen,
+		"LOG_FILE":                      strconv.FormatBool(c.LogFile),
+		"LOG_FORMAT":                    c.LogFormat,
+		"LOG_LEVEL":                     c.LogLevel,
+		"LOG_MAX_TOTAL_MB":              strconv.Itoa(c.LogMaxTotalMB),
+		"MAX_ACCOUNT_SWITCHES":          strconv.Itoa(c.MaxAccountSwitches),
+		"MAX_QUOTA_SWITCHES":            c.MaxQuotaSwitches,
+		"MEDIA_BASE_URL":                c.MediaBaseURL,
+		"MEDIA_OUTPUT":                  c.MediaOutput,
+		"MODEL_ACCOUNTS":                formatAPIKeyAccounts(c.ModelAccounts),
+		"MODEL_MAPPING":                 formatModelMapping(c.ModelMapping),
+		"NONSTREAM_KEEPALIVE":           strconv.FormatBool(c.NonstreamKeepalive),
+		"OPEN_UI":                       formatOptionalBool(c.OpenUI),
+		"PREFER_LOWER_TIER_MODELS":      strings.Join(c.PreferLowerTierModels, ","),
 		"PROXY":                         c.Proxy,
+		"QUOTA_PACING":                  strconv.FormatBool(c.QuotaPacing),
+		"QUOTA_PACING_HEADROOM_PERCENT": strconv.Itoa(c.QuotaPacingHeadroomPercent),
+		"QUOTA_PACING_PERCENT":          strconv.Itoa(c.QuotaPacingPercent),
+		"QUOTA_PACING_WINDOW":           formatDuration(c.QuotaPacingWindow),
+		"QUOTA_REFRESH_INTERVAL":        formatDuration(c.QuotaRefreshInterval),
+		"QUOTA_RESERVE_PERCENT":         strconv.Itoa(c.QuotaReservePercent),
+		"REJECTED_RULES":                c.RejectedRules,
+		"REQUEST_LOG_BODIES":            strconv.FormatBool(c.RequestLogBodies),
+		"REQUEST_TIMEOUT":               formatDuration(c.RequestTimeout),
+		"ROUTING_STRATEGY":              c.RoutingStrategy,
+		"RUNTIME_DIR":                   c.RuntimeDir,
 		"SYSTEM_PROMPT":                 c.SystemPrompt,
 		"SYSTEM_PROMPT_TEMPLATE":        c.SystemPromptTemplate,
 		"SYSTEM_PROMPT_USER_TEMPLATE":   c.SystemPromptUserTemplate,
-		"CLIENT_SYSTEM_PROMPT":          c.ClientSystemPrompt,
-		"REJECTED_RULES":                c.RejectedRules,
-		"INTERCEPT_ENABLED":             strconv.FormatBool(c.InterceptEnabled),
-		"INTERCEPT_HARD_RULES_ENABLED":  strconv.FormatBool(c.InterceptHardRulesEnabled),
-		"INTERCEPT_HARD_RULES":          c.InterceptHardRules,
-		"INTERCEPT_REFUSAL_ENABLED":     strconv.FormatBool(c.InterceptRefusalEnabled),
-		"INTERCEPT_SIMILARITY_ENABLED":  strconv.FormatBool(c.InterceptSimilarityEnabled),
-		"INTERCEPT_SIMILARITY":          strconv.Itoa(c.InterceptSimilarity),
-		"INTERCEPT_DEVICE_BAN_ENABLED":  strconv.FormatBool(c.InterceptDeviceBanEnabled),
-		"INTERCEPT_STRIKE_LIMIT":        strconv.Itoa(c.InterceptStrikeLimit),
-		"INTERCEPT_STRIKE_WINDOW":       formatDuration(c.InterceptStrikeWindow),
-		"INTERCEPT_EXEMPT_LOOPBACK":     strconv.FormatBool(c.InterceptExemptLoopback),
-		"INTERCEPT_CLIENT_PROMPT":       c.InterceptClientPrompt,
-		"MODEL_MAPPING":                 formatModelMapping(c.ModelMapping),
-		"MEDIA_OUTPUT":                  c.MediaOutput,
-		"MEDIA_BASE_URL":                c.MediaBaseURL,
-		"ACCOUNT_CONCURRENCY":           strconv.Itoa(c.AccountConcurrency),
-		"ROUTING_STRATEGY":              c.RoutingStrategy,
-		"PREFER_LOWER_TIER_MODELS":      strings.Join(c.PreferLowerTierModels, ","),
-		"REQUEST_TIMEOUT":               formatDuration(c.RequestTimeout),
-		"FIRST_EVENT_HEDGE":             c.FirstEventHedge,
-		"FIRST_EVENT_HEDGE_MODELS":      strings.Join(c.FirstEventHedgeModels, ","),
-		"NONSTREAM_KEEPALIVE":           strconv.FormatBool(c.NonstreamKeepalive),
-		"FAKE_STREAM":                   strconv.FormatBool(c.FakeStream),
-		"QUOTA_REFRESH_INTERVAL":        formatDuration(c.QuotaRefreshInterval),
-		"QUOTA_RESERVE_PERCENT":         strconv.Itoa(c.QuotaReservePercent),
-		"QUOTA_PACING":                  strconv.FormatBool(c.QuotaPacing),
-		"QUOTA_PACING_WINDOW":           formatDuration(c.QuotaPacingWindow),
-		"QUOTA_PACING_PERCENT":          strconv.Itoa(c.QuotaPacingPercent),
-		"QUOTA_PACING_HEADROOM_PERCENT": strconv.Itoa(c.QuotaPacingHeadroomPercent),
 		"WEEKLY_QUOTA_WARMUP":           strconv.FormatBool(c.WeeklyQuotaWarmup),
-		"LOG_LEVEL":                     c.LogLevel,
-		"LOG_FORMAT":                    c.LogFormat,
-		"LOG_FILE":                      strconv.FormatBool(c.LogFile),
-		"LOG_MAX_TOTAL_MB":              strconv.Itoa(c.LogMaxTotalMB),
-		"REQUEST_LOG_BODIES":            strconv.FormatBool(c.RequestLogBodies),
-		"ADMIN_AUTH_ENABLED":            strconv.FormatBool(c.AdminAuthEnabled),
-		"ADMIN_USERNAME":                c.AdminUsername,
-		"ADMIN_PASSWORD":                c.AdminPassword,
-		"ADMIN_REMEMBER_TIMEOUT":        formatDuration(c.AdminRememberTimeout),
 	}
 }
 
@@ -513,6 +587,12 @@ var checks = []struct {
 	{[]string{"RUNTIME_DIR"}, func(c Config) error {
 		if c.RuntimeDir == "" {
 			return fmt.Errorf("RUNTIME_DIR 不能为空")
+		}
+		return nil
+	}},
+	{[]string{"CLIENT_VERSION"}, func(c Config) error {
+		if !antigravity.IsSupportedVersion(c.ClientVersion) {
+			return fmt.Errorf("CLIENT_VERSION 必须是 %s", strings.Join(antigravity.SupportedVersions(), "、"))
 		}
 		return nil
 	}},
@@ -591,6 +671,20 @@ var checks = []struct {
 		}
 		return nil
 	}},
+	{[]string{"MAX_ACCOUNT_SWITCHES"}, func(c Config) error {
+		if c.MaxAccountSwitches < 0 {
+			return fmt.Errorf("MAX_ACCOUNT_SWITCHES 必须是 0 或正整数")
+		}
+		return nil
+	}},
+	{[]string{"MAX_QUOTA_SWITCHES"}, func(c Config) error {
+		_, _, err := ParseMaxQuotaSwitches(c.MaxQuotaSwitches)
+		return err
+	}},
+	{[]string{"ACCOUNT_SWITCH_INTERVAL"}, func(c Config) error {
+		_, err := ParseSeconds("ACCOUNT_SWITCH_INTERVAL", c.AccountSwitchInterval)
+		return err
+	}},
 	{[]string{"ROUTING_STRATEGY"}, func(c Config) error {
 		if !slices.Contains(routingStrategies, c.RoutingStrategy) {
 			return fmt.Errorf("ROUTING_STRATEGY 必须是 %s", strings.Join(routingStrategies, "、"))
@@ -605,6 +699,10 @@ var checks = []struct {
 	}},
 	{[]string{"FIRST_EVENT_HEDGE"}, func(c Config) error {
 		_, _, err := ParseFirstEventHedge(c.FirstEventHedge)
+		return err
+	}},
+	{[]string{"FIRST_EVENT_TIMEOUT"}, func(c Config) error {
+		_, err := ParseSeconds("FIRST_EVENT_TIMEOUT", c.FirstEventTimeout)
 		return err
 	}},
 	{[]string{"QUOTA_REFRESH_INTERVAL"}, func(c Config) error {
@@ -718,6 +816,28 @@ func ParseFirstEventHedge(value string) (bool, time.Duration, error) {
 	return false, 0, fmt.Errorf("FIRST_EVENT_HEDGE 必须是 off、auto 或正整数秒")
 }
 
+// ParseSeconds 解析取值为 off 或正整数秒的配置项，off 时为零值
+func ParseSeconds(key, value string) (time.Duration, error) {
+	if value == "off" {
+		return 0, nil
+	}
+	if seconds, err := strconv.Atoi(value); err == nil && seconds > 0 {
+		return time.Duration(seconds) * time.Second, nil
+	}
+	return 0, fmt.Errorf("%s 必须是 off 或正整数秒", key)
+}
+
+// ParseMaxQuotaSwitches 解析 MAX_QUOTA_SWITCHES，返回额度失败的换号次数上限与是否启用上限，off 时不限制
+func ParseMaxQuotaSwitches(value string) (int, bool, error) {
+	if value == MaxQuotaSwitchesOff {
+		return 0, false, nil
+	}
+	if limit, err := strconv.Atoi(value); err == nil && limit >= 0 {
+		return limit, true, nil
+	}
+	return 0, false, fmt.Errorf("MAX_QUOTA_SWITCHES 必须是 off、0 或正整数")
+}
+
 // Proxies 返回 PROXY 中逗号分隔的代理
 func (c *Config) Proxies() []string {
 	return SplitList(c.Proxy)
@@ -777,6 +897,27 @@ func parseAPIKeyAccounts(value string) (map[string][]string, error) {
 		}
 		if len(bindings[key]) == 0 {
 			return nil, fmt.Errorf("API_KEY_ACCOUNTS 中 API key 的账户不能为空")
+		}
+	}
+	return bindings, nil
+}
+
+// parseModelAccounts 解析逗号分隔的 模型 ID:账户|账户，以最后一个冒号分隔
+func parseModelAccounts(value string) (map[string][]string, error) {
+	bindings := map[string][]string{}
+	for _, item := range SplitList(value) {
+		index := strings.LastIndexByte(item, ':')
+		model := strings.TrimSpace(item[:max(index, 0)])
+		if index < 0 || model == "" {
+			return nil, fmt.Errorf("MODEL_ACCOUNTS 的每一项写成 模型 ID:账户|账户")
+		}
+		for account := range strings.SplitSeq(item[index+1:], "|") {
+			if account = strings.TrimSpace(account); account != "" && !slices.Contains(bindings[model], account) {
+				bindings[model] = append(bindings[model], account)
+			}
+		}
+		if len(bindings[model]) == 0 {
+			return nil, fmt.Errorf("MODEL_ACCOUNTS 中模型 %s 的账户不能为空", model)
 		}
 	}
 	return bindings, nil
@@ -868,6 +1009,14 @@ func ValidateProxy(value string) error {
 		return fmt.Errorf("代理必须是 http、https 或 socks5 URL")
 	}
 	return nil
+}
+
+// formatOptionalBool 把三态布尔指针写成 env 文本，nil 为空串
+func formatOptionalBool(value *bool) string {
+	if value == nil {
+		return ""
+	}
+	return strconv.FormatBool(*value)
 }
 
 // formatDuration 去掉时长文本末尾的零分零秒，例如 5m0s 写作 5m

@@ -65,7 +65,7 @@ function GateCell({
         onView(view)
       }}
       className={twMerge(
-        'group min-h-28 relative flex cursor-pointer flex-col gap-2 bg-surface px-4 pt-3 pb-4 text-left transition-colors outline-none hover:bg-hover focus-visible:z-20 focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-inset lg:px-3',
+        'group min-h-chart relative flex cursor-pointer flex-col gap-2 bg-surface px-4 pt-3 pb-4 text-left transition-colors outline-none hover:bg-hover focus-visible:z-20 focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-inset lg:px-3',
         selected && 'bg-primary-soft shadow-[inset_0_-2px_0_var(--color-primary)]',
       )}
     >
@@ -77,7 +77,7 @@ function GateCell({
           <ChevronRight size={14} aria-hidden />
         </span>
       )}
-      <span className="gap-1.5 flex items-center justify-between">
+      <span className="gap-2 flex items-center justify-between">
         <span className="flex min-w-0 items-center gap-1 text-sm font-medium text-foreground">
           {step !== undefined && (
             <span className="font-mono text-xs text-foreground-muted tabular-nums">{step}</span>

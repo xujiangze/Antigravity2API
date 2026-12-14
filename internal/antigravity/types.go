@@ -104,6 +104,28 @@ type SearchOptions struct {
 type SafetySetting struct {
 	Category  string `json:"category"`
 	Threshold string `json:"threshold"`
+	numeric   bool
+}
+
+// MarshalJSON 在启用数字枚举时把安全类别与阈值编码为 protojson 枚举数字
+func (s SafetySetting) MarshalJSON() ([]byte, error) {
+	if !s.numeric {
+		return marshal(struct {
+			Category  string `json:"category"`
+			Threshold string `json:"threshold"`
+		}{s.Category, s.Threshold})
+	}
+	var category, threshold any = s.Category, s.Threshold
+	if num, ok := harmCategoryEnums[s.Category]; ok {
+		category = num
+	}
+	if num, ok := harmThresholdEnums[s.Threshold]; ok {
+		threshold = num
+	}
+	return marshal(struct {
+		Category  any `json:"category"`
+		Threshold any `json:"threshold"`
+	}{category, threshold})
 }
 
 // GenerationConfig 表示客户端的生成参数：ResponseMIMEType 为 application/json 时由服务要求并校验 JSON 输出，ResponseSchema 为输出的 JSON Schema
@@ -156,14 +178,19 @@ type GenerateRequest struct {
 	Unary bool `json:"-"`
 	// Background 标记客户端不等待输出的后台响应
 	Background bool `json:"-"`
+	// Internal 标记服务自己发出的额度预热请求，不受 HIDE_MODELS 限制
+	Internal bool `json:"-"`
 	// KeepAbnormalFinish 表示异常结束重新生成用完且没有输出时仍以该结束原因结束，供按官方形状输出的 Gemini 入口使用
 	KeepAbnormalFinish bool `json:"-"`
 	// PacingExempt 标记选账户时不看额度配速的请求（预热）
 	PacingExempt bool `json:"-"`
 	// ClientIdentity 是本次请求提交的原始系统级身份文本，只用于客户端准入，不参与发往上游的内容
 	ClientIdentity string `json:"-"`
-	// Internal 标记服务内部发起的生成（账户预热），不执行客户端准入
-	Internal bool `json:"-"`
+	// FixedThinking 表示客户端收到的流式思考不能随重新生成撤回，供把思考写进同一字段的 Chat 入口使用
+	FixedThinking bool `json:"-"`
+	// Cascade 与 Trajectory 非空时作为新建会话的上游标识，供语音模式将 Agent 请求与 StreamVoice 绑定到同一会话
+	Cascade    string `json:"-"`
+	Trajectory string `json:"-"`
 }
 
 // Model 表示实时模型目录中的模型
@@ -310,10 +337,10 @@ type Service interface {
 	CountTokens(context.Context, GenerateRequest) (int64, error)
 }
 
-// LiveRequest 表示打开 Live 会话的请求：Model 为客户端请求的模型，Setup 按选定的目录条目返回打开上游流后依次发送的消息，System 为本次 setup 提交的原始系统提示，AccountID 与 Accounts 同 GenerateRequest
+// LiveRequest 表示打开 Live 会话的请求：Model 为客户端请求的模型，Setup 按选定的目录条目与账户设备档案返回打开上游流后依次发送的消息，System 为本次 setup 提交的原始系统提示，AccountID 与 Accounts 同 GenerateRequest
 type LiveRequest struct {
 	Model     string
-	Setup     func(CatalogModel) ([][]byte, error)
+	Setup     func(CatalogModel, Device) ([][]byte, error)
 	System    string
 	AccountID string
 	Accounts  []string
@@ -323,11 +350,13 @@ type LiveRequest struct {
 // Voice 为真时是语音模式 StreamVoice，否则为 BidiGenerateContent；Close 关闭流、归还账户并记账
 // 协议与双流生命周期见 docs/protocol.md“语音模式双向流”
 type LiveSession struct {
-	Model        CatalogModel
-	Voice        bool
-	Stream       LiveConn
-	First        []byte
-	Account      string
+	Model   CatalogModel
+	Voice   bool
+	Stream  LiveConn
+	First   []byte
+	Account string
+	// ModelConfigs 为账户本地目录编码成的 CascadeModelConfigData，用于回复 StreamVoice 的 GET_CASCADE_MODEL_CONFIG_DATA 调用
+	ModelConfigs []byte
 	OpenObserver func(context.Context) (LiveConn, error)
 	// ObserverStream 为打开语音流之前按官方顺序打开的第一条转写模型流，由会话关闭
 	ObserverStream LiveConn
