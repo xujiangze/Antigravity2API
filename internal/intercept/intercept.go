@@ -117,6 +117,7 @@ type TestInput struct {
 	ReasoningEffort  string   `json:"reasoning_effort,omitempty"`
 	HasTools         bool     `json:"has_tools"`
 	DeviceID         string   `json:"device_id,omitempty"`
+	UserAgent        string   `json:"user_agent,omitempty"`
 }
 
 // TestGateStep 描述试跑检测在单道关卡的判定结果
@@ -394,6 +395,10 @@ type Engine struct {
 	// identities 是客户端身份白名单的生效条目，identityCustomized 表示它已取代出厂默认
 	identities         []ClientIdentity
 	identityCustomized bool
+	// uaBypass 是准入 UA 豁免的生效配置；uaBypassSaved 表示已落盘保存，uaBypassCustomized 表示触发词已取代出厂默认
+	uaBypass           ClientUABypass
+	uaBypassSaved      bool
+	uaBypassCustomized bool
 	// identityDigest 是白名单内容的摘要，待审记录的识别结果按它缓存
 	identityDigest string
 	cache          map[string]*RefusalEntry
@@ -444,7 +449,7 @@ func Open(path string, initial Policy) (*Engine, error) {
 		_ = db.Close()
 		return nil, err
 	}
-	identities, customized, err := loadClientIdentities(identityPath)
+	admission, err := loadClientIdentities(identityPath)
 	if err != nil {
 		_ = db.Close()
 		return nil, err
@@ -459,9 +464,12 @@ func Open(path string, initial Policy) (*Engine, error) {
 		distill:            distillCompiled,
 		nsfw:               nsfwCompiled,
 		hardRegex:          hardCompiled,
-		identities:         identities,
-		identityCustomized: customized,
-		identityDigest:     clientIdentityDigest(identities),
+		identities:         admission.identities,
+		identityCustomized: admission.identityCustomized,
+		uaBypass:           admission.uaBypass,
+		uaBypassSaved:      admission.uaBypassSaved,
+		uaBypassCustomized: admission.uaBypassCustomized,
+		identityDigest:     clientIdentityDigest(admission.identities),
 		cache:              make(map[string]*RefusalEntry),
 		candidates:         make(map[string]*systemCandidate),
 		bans:               make(map[string]*DeviceBan),
@@ -888,7 +896,7 @@ func (e *Engine) Test(req TestInput) (result TestResult) {
 	defer func() { result.Timing = timing }()
 	checkIn := CheckInput{
 		Model:             req.Model,
-		ClientPrompt:      &ClientPrompt{System: req.System},
+		ClientPrompt:      &ClientPrompt{System: req.System, UserAgent: req.UserAgent},
 		SanitizedSystem:   req.System,
 		SanitizedContents: contents,
 		MaxOutputTokens:   req.MaxOutputTokens,
@@ -904,7 +912,7 @@ func (e *Engine) Test(req TestInput) (result TestResult) {
 			steps = append(steps, TestGateStep{Gate: gate, Status: "skipped", Detail: "全局风控开关已关闭"})
 		}
 		at = time.Now()
-		result = e.finishClientPromptTestLocked(steps, req.System)
+		result = e.finishClientPromptTestLocked(steps, req.System, req.UserAgent)
 		timing.Client = microsSince(at)
 		return result
 	}
@@ -1200,14 +1208,14 @@ func (e *Engine) Test(req TestInput) (result TestResult) {
 		}
 	}
 	at = time.Now()
-	result = e.finishClientPromptTestLocked(steps, req.System)
+	result = e.finishClientPromptTestLocked(steps, req.System, req.UserAgent)
 	timing.Client = microsSince(at)
 	return result
 }
 
-// finishClientPromptTestLocked 在试跑步骤末尾补上第 6 关客户端识别的结果，调用方持有 mu；前五关都没有拦截时它决定试跑的结论
-func (e *Engine) finishClientPromptTestLocked(steps []TestGateStep, system string) TestResult {
-	step, errObj := e.clientPromptTestLocked(CheckInput{ClientPrompt: &ClientPrompt{System: system}})
+// finishClientPromptTestLocked 在试跑步骤末尾补上第 6 关客户端准入的结果，调用方持有 mu；前五关都没有拦截时它决定试跑的结论
+func (e *Engine) finishClientPromptTestLocked(steps []TestGateStep, system, userAgent string) TestResult {
+	step, errObj := e.clientPromptTestLocked(CheckInput{ClientPrompt: &ClientPrompt{System: system, UserAgent: userAgent}})
 	steps = append(steps, step)
 	switch {
 	case errObj != nil:

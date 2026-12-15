@@ -6,6 +6,7 @@ import type {
   ClientIdentitiesView,
   ClientIdentity,
   ClientIdentityTest,
+  ClientUABypass,
   DeviceBan,
   DevicesResponse,
   DistillConfig,
@@ -269,10 +270,30 @@ export function useSaveClientIdentities() {
   })
 }
 
-// useTestClientIdentities 用给定或当前白名单试匹配一段原始系统提示
+// useSaveClientUABypass 保存并热更新准入 UA 豁免开关与豁免触发词，不改动身份白名单
+export function useSaveClientUABypass() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (ua_bypass: ClientUABypass) =>
+      api<ClientIdentitiesView>('/api/intercept/client-identities', {
+        method: 'PUT',
+        json: { ua_bypass },
+      }),
+    onSuccess: async () => {
+      await client.invalidateQueries({ queryKey: interceptKey })
+    },
+  })
+}
+
+// useTestClientIdentities 用给定或当前的身份白名单与准入 UA 豁免试匹配一次请求
 export function useTestClientIdentities() {
   return useMutation({
-    mutationFn: (payload: { system: string; identities?: ClientIdentity[] }) =>
+    mutationFn: (payload: {
+      system: string
+      user_agent?: string
+      identities?: ClientIdentity[]
+      ua_bypass?: ClientUABypass
+    }) =>
       api<ClientIdentityTest>('/api/intercept/client-identities/test', {
         method: 'POST',
         json: payload,

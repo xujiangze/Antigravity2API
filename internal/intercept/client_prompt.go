@@ -54,7 +54,8 @@ CREATE INDEX IF NOT EXISTS idx_prompt_misses_last_seen ON prompt_misses(last_see
 
 // ClientPrompt 是试跑检测与旧关卡收尾使用的客户端系统提示输入；身份准入由 Engine.Admit 对原始系统提示单独判定
 type ClientPrompt struct {
-	System string
+	System    string
+	UserAgent string
 }
 
 // PromptMiss 是待审清单中的一条：一份未获准的客户端系统提示
@@ -103,19 +104,20 @@ const (
 )
 
 // judgeClientPromptLocked 判定请求的客户端身份，调用方持有 mu；身份白名单不因系统提示为空或空白而放行
-func (e *Engine) judgeClientPromptLocked(input CheckInput) clientPromptOutcome {
+func (e *Engine) judgeClientPromptLocked(input CheckInput) (clientPromptOutcome, ClientAdmissionResult) {
 	mode := e.policy.ClientPrompt
 	switch {
 	case mode != ClientPromptObserve && mode != ClientPromptEnforce, input.ClientPrompt == nil:
-		return clientPromptSkip
+		return clientPromptSkip, ClientAdmissionResult{}
 	}
-	if _, ok := matchClientIdentity(e.identities, input.ClientPrompt.System); ok {
-		return clientPromptPass
+	res := evaluateClientAdmission(e.identities, e.uaBypass, input.ClientPrompt.UserAgent, input.ClientPrompt.System)
+	if res.Admitted {
+		return clientPromptPass, res
 	}
 	if mode == ClientPromptObserve {
-		return clientPromptObserve
+		return clientPromptObserve, res
 	}
-	return clientPromptBlock
+	return clientPromptBlock, res
 }
 
 // settleClientPromptLocked 按判定收尾，调用方持有 mu：未识别时写入待审清单，仅记录时在 prepared 上留观察标记（已有其他关的观察标记时保留原标记），拦截时返回 BlockedError
@@ -138,13 +140,25 @@ func (e *Engine) settleClientPromptLocked(now time.Time, outcome clientPromptOut
 // clientPromptTestLocked 是试跑检测的客户端准入步骤，不写待审清单，调用方持有 mu；拦截时同时返回对应的 BlockedError
 func (e *Engine) clientPromptTestLocked(input CheckInput) (TestGateStep, *BlockedError) {
 	step := TestGateStep{Gate: GateClientPrompt, Status: "skipped"}
-	switch e.judgeClientPromptLocked(input) {
+	outcome, res := e.judgeClientPromptLocked(input)
+	switch outcome {
 	case clientPromptPass:
 		step.Status = "passed"
+		if res.UABypassed {
+			step.Detail = "ua-bypass"
+		} else if res.TriggerKeyword != "" {
+			step.Detail = "ua-trigger: " + res.TriggerKeyword
+		}
 	case clientPromptObserve:
 		step.Status, step.Keyword, step.Shadow = "shadow", clientPromptKeyword, true
+		if res.TriggerKeyword != "" {
+			step.Detail = "ua-trigger: " + res.TriggerKeyword
+		}
 	case clientPromptBlock:
 		step.Status, step.Keyword = "blocked", clientPromptKeyword
+		if res.TriggerKeyword != "" {
+			step.Detail = "ua-trigger: " + res.TriggerKeyword
+		}
 		return step, &BlockedError{Kind: KindClientPrompt, Gate: GateClientPrompt, Keyword: clientPromptKeyword}
 	}
 	return step, nil

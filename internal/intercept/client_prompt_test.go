@@ -3,6 +3,7 @@ package intercept
 import (
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -10,6 +11,8 @@ import (
 	"testing"
 	"time"
 	"unicode/utf8"
+
+	"github.com/Mag1cFall/Antigravity2API/internal/antigravity"
 )
 
 // clientPromptPolicy 返回客户端准入取 mode 的默认策略
@@ -416,5 +419,210 @@ func TestPromptMissFingerprintAndTruncation(t *testing.T) {
 	miss, ok := engine.GetPromptMiss(promptMissFingerprint(long))
 	if !ok || len(miss.Text) > maxMissPromptBytes || len(miss.Text) < maxMissPromptBytes-utf8.UTFMax || !utf8.ValidString(miss.Text) || miss.Chars != len([]rune(long)) {
 		t.Fatalf("超长系统提示应只保存开头 %d 字节且不切断字符: ok=%t len=%d chars=%d", maxMissPromptBytes, ok, len(miss.Text), miss.Chars)
+	}
+}
+
+const (
+	standardHubUA = "antigravity/hub/2.39.0 (aidev_client; os_type=windows; arch=amd64; cl=1038497264)"
+	standardIDEUA = "antigravity/ide/2.5.5 (aidev_client; os_type=darwin; arch=arm64)"
+)
+
+// TestIsStandardAntigravityUA 验证现行官方 Hub 与 IDE UA 的严格匹配，以及对旧版/伪造/格式异常 UA 的拒绝
+func TestIsStandardAntigravityUA(t *testing.T) {
+	valid := []string{
+		standardHubUA,
+		standardIDEUA,
+		"  " + standardHubUA + "  ",
+		"antigravity/hub/3.1.2 (aidev_client; os_type=linux; arch=arm64; cl=9999999)",
+		"antigravity/ide/2.6.0.1 (aidev_client; os_type=windows; arch=amd64)",
+		(antigravity.Device{OS: "windows", Arch: "amd64"}).UserAgent(),
+		(antigravity.Device{OS: "darwin", Arch: "arm64"}).IDEUserAgent(),
+	}
+	for _, ua := range valid {
+		if !IsStandardAntigravityUA(ua) {
+			t.Fatalf("标准官方 UA 应匹配: %q", ua)
+		}
+	}
+
+	invalid := []string{
+		"",
+		"   ",
+		"antigravity/1.19.6 darwin/arm64",
+		"antigravity/hub/2.39.0 (aidev_client; os_type=windows; arch=amd64)",
+		"antigravity/ide/2.5.5 (aidev_client; os_type=windows; arch=amd64; cl=1038497264)",
+		"Antigravity/hub/2.39.0 (aidev_client; os_type=windows; arch=amd64; cl=1038497264)",
+		"antigravity/hub/2.39.0 (aidev_client; os_type=freebsd; arch=amd64; cl=1038497264)",
+		"antigravity/hub/2.39.0 (aidev_client; os_type=windows; arch=386; cl=1038497264)",
+		standardHubUA + " grpc-go/1.86.0-dev",
+		"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Antigravity/2.39.0 Chrome/152.0.7977.167 Electron/44.9.1 Safari/537.36",
+		"antigravity/hub",
+		"curl/8.7.1",
+	}
+	for _, ua := range invalid {
+		if IsStandardAntigravityUA(ua) {
+			t.Fatalf("非标准 UA 不应匹配: %q", ua)
+		}
+	}
+}
+
+// TestResolveDevicePreservesRawUserAgent 验证复合指纹与显式设备路径以及 WithExplicit 都会保留原始 User-Agent
+func TestResolveDevicePreservesRawUserAgent(t *testing.T) {
+	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+	req.RemoteAddr = "198.51.100.10:12345"
+	req.Header.Set("User-Agent", standardHubUA)
+
+	composite := ResolveDevice(req, "sk-test")
+	if composite.UserAgent != standardHubUA {
+		t.Fatalf("复合指纹应保留原始 UA: %q", composite.UserAgent)
+	}
+	if upgraded := composite.WithExplicit("client-1234"); upgraded.UserAgent != standardHubUA {
+		t.Fatalf("WithExplicit 应保留原始 UA: %q", upgraded.UserAgent)
+	}
+
+	req.Header.Set("X-Device-Id", "explicit-device-9")
+	explicit := ResolveDevice(req, "sk-test")
+	if explicit.Source != "explicit" || explicit.UserAgent != standardHubUA {
+		t.Fatalf("显式设备路径应保留原始 UA: %+v", explicit)
+	}
+}
+
+// TestClientAdmissionUABypass 验证准入 UA 豁免：默认关闭、标准 UA 跳过准入、触发词词边界与中文兼容、持久化与局部更新、试跑与后续风控不绕过
+func TestClientAdmissionUABypass(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "intercept.db")
+	engine, err := Open(path, clientPromptPolicy(ClientPromptEnforce))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = engine.Close() })
+
+	view := engine.GetClientIdentities()
+	if view.UABypass.Enabled || view.UABypassCustomized || len(view.UABypass.Keywords) != 1 || view.UABypass.Keywords[0] != "You are" {
+		t.Fatalf("默认 UA 豁免应关闭且预置 You are: %+v", view)
+	}
+
+	admitWithUA := func(eng *Engine, ua, system string) (bool, error) {
+		device, model, text := admitInput(system)
+		device.UserAgent = ua
+		return eng.Admit(time.Now().UTC(), device, model, text)
+	}
+
+	// 默认关闭时，标准 UA + 空系统提示或任务提示仍被拦截
+	if _, err := admitWithUA(engine, standardHubUA, ""); err == nil {
+		t.Fatal("默认关闭时标准 UA + 空系统提示应被拦截")
+	}
+	if _, err := admitWithUA(engine, standardHubUA, "Summarize this thread in 5 words."); err == nil {
+		t.Fatal("默认关闭时标准 UA + 非白名单提示应被拦截")
+	}
+	// 先留下一条历史待审记录，稍后验证开启 UA 豁免不会把历史记录改标为已识别
+	if _, total := engine.ListPromptMisses("", "pending", 50, 0); total != 1 {
+		t.Fatalf("应有 1 条历史待审记录: %d", total)
+	}
+
+	// 开启 UA 豁免（保持默认 You are，不触碰 identities）
+	view, err = engine.SaveClientUABypass(ClientUABypass{Enabled: true, Keywords: []string{"  You   are ", "you are"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if view.Customized || !view.UABypass.Enabled || !view.UABypassCustomized || len(view.UABypass.Keywords) != 1 || view.UABypass.Keywords[0] != "You are" {
+		t.Fatalf("仅保存 UA 豁免不应标记白名单已定制且应忽略大小写去重: %+v", view)
+	}
+
+	// 历史待审记录不会被 UA 豁免改标为已识别
+	engine.ListPromptMisses("", "", 50, 0)
+	waitPromptMisses(t, engine)
+	if pending, total := engine.ListPromptMisses("", "pending", 50, 0); total != 1 || pending[0].Recognized {
+		t.Fatalf("开启 UA 豁免不应改变历史待审记录的已识别状态: %d %+v", total, pending)
+	}
+
+	// 标准 Hub / IDE UA + 空系统提示 / 纯任务提示 / 非整词近邻词 → 豁免放行且不新增待审记录
+	for _, tc := range []struct {
+		ua     string
+		system string
+	}{
+		{standardHubUA, ""},
+		{standardHubUA, "   \n\t"},
+		{standardIDEUA, "Generate a concise title for this conversation."},
+		{standardHubUA, "Review the byou are, you area, and you aren't clauses carefully."},
+	} {
+		if admitted, err := admitWithUA(engine, tc.ua, tc.system); !admitted || err != nil {
+			t.Fatalf("标准 UA %q + %q 应命中豁免: admitted=%t err=%v", tc.ua, tc.system, admitted, err)
+		}
+	}
+	if _, total := engine.ListPromptMisses("", "", 50, 0); total != 1 {
+		t.Fatalf("命中 UA 豁免的请求不应写入待审清单: %d", total)
+	}
+
+	// 标准 UA 但原始系统提示含触发词 You are（忽略大小写与空白折行）→ 取消豁免并回落白名单
+	for _, thirdParty := range []string{
+		unknownKilo,
+		"Hello,\n  YOU\t  ARE! Follow instructions.",
+	} {
+		if _, err := admitWithUA(engine, standardHubUA, thirdParty); err == nil {
+			t.Fatalf("命中触发词的第三方系统提示 %q 应回落白名单并拦截", thirdParty)
+		}
+	}
+	// 官方主对话虽含 You are，回落白名单后仍命中出厂 Antigravity 身份放行
+	if admitted, err := admitWithUA(engine, standardHubUA, officialAgy); !admitted || err != nil {
+		t.Fatalf("官方主对话回落白名单后应放行: admitted=%t err=%v", admitted, err)
+	}
+	// 非标准 UA 即使不含 You are 也不豁免
+	if _, err := admitWithUA(engine, "antigravity/1.19.6 darwin/arm64", "Generate a title."); err == nil {
+		t.Fatal("旧版非标准 UA 不应豁免")
+	}
+
+	// 观察模式下命中 UA 豁免直接返回 admitted=true，不产生影子判定也不记待审
+	_ = engine.Configure(clientPromptPolicy(ClientPromptObserve))
+	beforeMisses := engine.Overview().PromptMissCount
+	if admitted, err := admitWithUA(engine, standardHubUA, "Summarize this."); !admitted || err != nil {
+		t.Fatalf("observe 模式命中 UA 豁免应直接放行: admitted=%t err=%v", admitted, err)
+	}
+	if afterMisses := engine.Overview().PromptMissCount; afterMisses != beforeMisses {
+		t.Fatalf("observe 模式命中 UA 豁免不应写入待审清单: before=%d after=%d", beforeMisses, afterMisses)
+	}
+	_ = engine.Configure(clientPromptPolicy(ClientPromptEnforce))
+
+	// 试跑检测：命中豁免标记 detail=ua-bypass，触发词回落标记 ua-trigger，且不绕过前五关（如硬正则）
+	dryPass := engine.Test(TestInput{Model: "gemini-4-pro", UserAgent: standardHubUA, System: "", User: "hi"})
+	if dryPass.Blocked || dryPass.Shadow || len(dryPass.Steps) != 6 || dryPass.Steps[5].Status != "passed" || dryPass.Steps[5].Detail != "ua-bypass" {
+		t.Fatalf("试跑命中 UA 豁免 = %+v", dryPass)
+	}
+	dryTrigger := engine.Test(TestInput{Model: "gemini-4-pro", UserAgent: standardHubUA, System: unknownKilo, User: "hi"})
+	if !dryTrigger.Blocked || dryTrigger.Gate != GateClientPrompt || dryTrigger.Steps[5].Detail != "ua-trigger: You are" {
+		t.Fatalf("试跑命中触发词回落 = %+v", dryTrigger)
+	}
+	// 验证 UA 豁免不绕过后续设备封禁
+	if _, err := engine.BanDevice("dev:banned-1", "test ban", "banned-1"); err != nil {
+		t.Fatal(err)
+	}
+	dryBanned := engine.Test(TestInput{Model: "gemini-4-pro", DeviceID: "dev:banned-1", UserAgent: standardHubUA, System: "", User: "hi"})
+	if !dryBanned.Blocked || dryBanned.Gate != GateDevice {
+		t.Fatalf("UA 豁免不应绕过设备封禁: %+v", dryBanned)
+	}
+
+	// 中文触发词按非 ASCII 边缘包含匹配生效
+	if _, err := engine.SaveClientUABypass(ClientUABypass{Enabled: true, Keywords: []string{"You are", "你是"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := admitWithUA(engine, standardHubUA, "请遵守规则：你是代码助手。"); err == nil {
+		t.Fatal("中文触发词应取消豁免并回落白名单拦截")
+	}
+
+	// 清空触发词后落盘并重开：保持显式空列表，且 identities 仍保持未定制；此时所有标准 UA 均豁免
+	if _, err := engine.SaveClientUABypass(ClientUABypass{Enabled: true, Keywords: []string{}}); err != nil {
+		t.Fatal(err)
+	}
+	_ = engine.Close()
+
+	reopened, err := Open(path, clientPromptPolicy(ClientPromptEnforce))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	reView := reopened.GetClientIdentities()
+	if reView.Customized || !reView.UABypass.Enabled || !reView.UABypassCustomized || len(reView.UABypass.Keywords) != 0 {
+		t.Fatalf("重开后应保留显式空触发词且不把白名单标为已定制: %+v", reView)
+	}
+	if admitted, err := admitWithUA(reopened, standardHubUA, unknownKilo); !admitted || err != nil {
+		t.Fatalf("空触发词列表开启时标准 UA 应全部跳过准入: admitted=%t err=%v", admitted, err)
 	}
 }

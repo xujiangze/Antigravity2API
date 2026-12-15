@@ -55,11 +55,13 @@ type ClientDevice struct {
 	Label string `json:"label,omitempty"`
 	// IP 是采信后的客户端 IP（不序列化对外暴露）
 	IP string `json:"-"`
+	// UserAgent 是请求的原始 User-Agent（不序列化对外暴露），供准入 UA 豁免判定使用
+	UserAgent string `json:"-"`
 	// DirectLoopback 表示请求来自本机回环地址且未携带任何反向代理转发头
 	DirectLoopback bool `json:"direct_loopback,omitempty"`
 }
 
-// WithExplicit 在协议正文携带显式设备标识时优先采用它，同时保留原始 IP 与回环标记
+// WithExplicit 在协议正文携带显式设备标识时优先采用它，同时保留原始 IP、User-Agent 与回环标记
 func (d ClientDevice) WithExplicit(explicit string) ClientDevice {
 	cleaned := cleanExplicitID(explicit)
 	if cleaned == "" {
@@ -74,6 +76,7 @@ func (d ClientDevice) WithExplicit(explicit string) ClientDevice {
 		Source:         "explicit",
 		Label:          label,
 		IP:             d.IP,
+		UserAgent:      d.UserAgent,
 		DirectLoopback: d.DirectLoopback,
 	}
 }
@@ -168,6 +171,10 @@ func NormalizeUserAgent(raw string) string {
 // ResolveDevice 提取请求的客户端设备身份：优先采用协议显式设备标识与显式设备请求头，缺失时以 APIKey + ClientIP + 归一化 UA 合成指纹
 func ResolveDevice(r *http.Request, apiKey string, explicitCandidates ...string) ClientDevice {
 	ip, directLoopback := TrustedClientIP(r)
+	rawUA := ""
+	if r != nil {
+		rawUA = strings.TrimSpace(r.UserAgent())
+	}
 	var candidates []string
 	candidates = append(candidates, explicitCandidates...)
 	if r != nil {
@@ -188,16 +195,14 @@ func ResolveDevice(r *http.Request, apiKey string, explicitCandidates ...string)
 				Source:         "explicit",
 				Label:          label,
 				IP:             ip,
+				UserAgent:      rawUA,
 				DirectLoopback: directLoopback,
 			}
 		}
 	}
-	ua := ""
-	if r != nil {
-		ua = NormalizeUserAgent(r.UserAgent())
-	}
+	ua := NormalizeUserAgent(rawUA)
 	if ip == "" && ua == "" && apiKey == "" {
-		return ClientDevice{}
+		return ClientDevice{UserAgent: rawUA}
 	}
 	sum := sha256.Sum256([]byte("composite\x00" + apiKey + "\x00" + ip + "\x00" + ua))
 	id := "fp:" + hex.EncodeToString(sum[:16])
@@ -214,6 +219,7 @@ func ResolveDevice(r *http.Request, apiKey string, explicitCandidates ...string)
 		Source:         "composite",
 		Label:          label,
 		IP:             ip,
+		UserAgent:      rawUA,
 		DirectLoopback: directLoopback,
 	}
 }

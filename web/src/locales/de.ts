@@ -1657,6 +1657,31 @@ export const messages: Catalog = {
     identityTestRun: 'Testen',
     identityTestMatched: 'Allowlist-Treffer',
     identityTestUnmatched: 'Kein Allowlist-Treffer',
+    identityTestUserAgentLabel: 'Anfrage-User-Agent (optional, für UA-Ausnahme-Test)',
+    identityTestUserAgentPlaceholder:
+      'antigravity/hub/2.39.0 (aidev_client; os_type=windows; arch=amd64; cl=1038497264)',
+    identityTestBypassed: 'Zulassung per UA-Ausnahme übersprungen',
+    identityTestTriggeredFallback:
+      'Standard-UA erkannt, aber Auslösewort „{keyword}“ fiel auf die Allowlist zurück',
+    uaBypassTitle: 'Zulassungs-UA-Ausnahme',
+    uaBypassDescription:
+      'Wenn aktiviert, überspringen Anfragen mit offiziellem Standard-Antigravity-UA und ohne Auslösewort im rohen System-Prompt die Client-Zulassung. Beweist keine offizielle Herkunft und umgeht keine nachgelagerten Prüfungen.',
+    uaBypassEnabledLabel: 'Standard-Antigravity-UA-Ausnahme aktivieren',
+    uaBypassEnabledHint:
+      'Prüft nur antigravity/hub/<ver> (aidev_client; os_type=...; arch=...; cl=...) und antigravity/ide/<ver> (aidev_client; os_type=...; arch=...), ohne feste Versions- oder CL-Nummern.',
+    uaBypassKeywordsLabel: 'Auslösewörter (eines pro Zeile)',
+    uaBypassKeywordsHint:
+      'Prüft nur den rohen System-Prompt dieser Anfrage (Groß-/Kleinschreibung egal, Leerzeichen normalisiert, ASCII-Wortgrenzen). Bei einem Treffer wird die Ausnahme aufgehoben und die Allowlist geprüft.',
+    uaBypassKeywordsPlaceholder: 'You are',
+    uaBypassResetDefault: 'Standard wiederherstellen',
+    uaBypassSave: 'Ausnahme speichern',
+    uaBypassSaved: 'UA-Ausnahmeeinstellungen gespeichert',
+    uaBypassUsingDefaults:
+      'Standard-Auslösewort „You are“ aktiv; Speichern übernimmt die Liste dieses Hosts.',
+    uaBypassCustomized:
+      'Auf diesem Host gespeicherte Auslösewörter aktiv; eine leere Liste überspringt die Zulassung für jeden Standard-Antigravity-UA.',
+    uaBypassEmptyHint:
+      'Auslösewortliste ist leer: Wenn aktiviert, überspringen alle Anfragen mit Standard-Antigravity-UA die Client-Zulassung.',
     searchPromptMisses: 'Prompt, Modell oder Herkunft suchen',
     missStatusFilter: 'Nach Status filtern',
     missStatusAll: 'Alle',
@@ -2033,6 +2058,9 @@ export const messages: Catalog = {
     testRun: 'Simulation starten',
     testModel: 'Modell',
     testDeviceId: 'Geräte-ID (optional)',
+    testUserAgent: 'User-Agent (optional)',
+    testUserAgentPlaceholder:
+      'antigravity/hub/2.39.0 (aidev_client; os_type=windows; arch=amd64; cl=1038497264)',
     testHasTools: 'Enthält Tools',
     testSystem: 'Client-System-Prompt (optional)',
     testSystemPlaceholder: 'System-Prompt zum Testen einfügen…',

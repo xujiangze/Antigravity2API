@@ -1661,6 +1661,31 @@ export const messages: Catalog = {
     identityTestRun: 'Tester',
     identityTestMatched: 'Correspond à la liste',
     identityTestUnmatched: 'Aucune correspondance',
+    identityTestUserAgentLabel: 'User-Agent de la requête (optionnel, pour tester l’exemption UA)',
+    identityTestUserAgentPlaceholder:
+      'antigravity/hub/2.39.0 (aidev_client; os_type=windows; arch=amd64; cl=1038497264)',
+    identityTestBypassed: 'Admission ignorée via exemption UA',
+    identityTestTriggeredFallback:
+      'UA standard reconnu, mais le mot déclencheur « {keyword} » a renvoyé vers la liste blanche',
+    uaBypassTitle: 'Exemption UA d’admission',
+    uaBypassDescription:
+      'Lorsque activée, toute requête portant un User-Agent officiel standard Antigravity sans mot déclencheur dans le prompt système brut ignore l’admission client. Cela ne prouve pas une origine officielle et ne contourne aucun filtre suivant.',
+    uaBypassEnabledLabel: 'Activer l’exemption UA standard Antigravity',
+    uaBypassEnabledHint:
+      'Reconnaît uniquement antigravity/hub/<ver> (aidev_client; os_type=...; arch=...; cl=...) et antigravity/ide/<ver> (aidev_client; os_type=...; arch=...) sans figer la version ni le CL.',
+    uaBypassKeywordsLabel: 'Mots déclencheurs (un par ligne)',
+    uaBypassKeywordsHint:
+      'Analyse uniquement le prompt système brut de cette requête (insensible à la casse, espaces normalisés, limites de mots ASCII). Toute correspondance annule l’exemption et applique la liste blanche.',
+    uaBypassKeywordsPlaceholder: 'You are',
+    uaBypassResetDefault: 'Réinitialiser',
+    uaBypassSave: 'Enregistrer l’exemption',
+    uaBypassSaved: 'Paramètres d’exemption UA enregistrés',
+    uaBypassUsingDefaults:
+      'Mot déclencheur par défaut « You are » utilisé ; enregistrer sauvegarde la liste de cet hôte.',
+    uaBypassCustomized:
+      'Mots déclencheurs enregistrés sur cet hôte utilisés ; une liste vide exempte tous les UA standard Antigravity.',
+    uaBypassEmptyHint:
+      'La liste des mots déclencheurs est vide : si activée, toute requête avec un UA standard Antigravity ignore l’admission.',
     searchPromptMisses: 'Rechercher prompt, modèle ou origine',
     missStatusFilter: 'Filtrer par état',
     missStatusAll: 'Tous',
@@ -2042,6 +2067,9 @@ export const messages: Catalog = {
     testRun: 'Lancer le test',
     testModel: 'Modèle',
     testDeviceId: 'ID appareil simulé (optionnel)',
+    testUserAgent: 'User-Agent simulé (optionnel)',
+    testUserAgentPlaceholder:
+      'antigravity/hub/2.39.0 (aidev_client; os_type=windows; arch=amd64; cl=1038497264)',
     testHasTools: 'Inclut des outils',
     testSystem: 'Prompt système client (optionnel)',
     testSystemPlaceholder: 'Collez le prompt système à tester…',

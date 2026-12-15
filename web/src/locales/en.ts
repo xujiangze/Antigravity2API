@@ -1626,6 +1626,31 @@ export const messages: Catalog = {
     identityTestRun: 'Test',
     identityTestMatched: 'Matched the allowlist',
     identityTestUnmatched: 'No allowlist match',
+    identityTestUserAgentLabel: 'Request User-Agent (optional, for testing UA bypass)',
+    identityTestUserAgentPlaceholder:
+      'antigravity/hub/2.39.0 (aidev_client; os_type=windows; arch=amd64; cl=1038497264)',
+    identityTestBypassed: 'Bypassed admission via UA',
+    identityTestTriggeredFallback:
+      'Standard UA matched, but trigger word "{keyword}" fell back to allowlist',
+    uaBypassTitle: 'Admission UA bypass',
+    uaBypassDescription:
+      'When enabled, requests carrying a standard Antigravity official User-Agent whose raw system prompt contains none of the trigger words skip client admission. This does not prove official origin and never bypasses downstream intercept gates.',
+    uaBypassEnabledLabel: 'Enable standard Antigravity UA bypass',
+    uaBypassEnabledHint:
+      'Matches antigravity/hub/<ver> (aidev_client; os_type=...; arch=...; cl=...) and antigravity/ide/<ver> (aidev_client; os_type=...; arch=...) without pinning exact version or changelist numbers.',
+    uaBypassKeywordsLabel: 'Bypass trigger words (one per line)',
+    uaBypassKeywordsHint:
+      'Scans only the raw system prompt submitted on this request (case-insensitive, collapsed whitespace, ASCII word-boundary matching). Matching any word cancels the bypass and falls back to the identity allowlist.',
+    uaBypassKeywordsPlaceholder: 'You are',
+    uaBypassResetDefault: 'Reset default',
+    uaBypassSave: 'Save bypass',
+    uaBypassSaved: 'Admission UA bypass settings saved',
+    uaBypassUsingDefaults:
+      'Using the default trigger word "You are"; saving stores this host’s list.',
+    uaBypassCustomized:
+      'Using the trigger words saved on this host; an empty list bypasses admission for every standard Antigravity UA.',
+    uaBypassEmptyHint:
+      'Trigger word list is empty: when enabled, every request with a standard Antigravity UA skips client admission.',
     searchPromptMisses: 'Search prompt, model or caller',
     missStatusFilter: 'Filter by status',
     missStatusAll: 'All',
@@ -2010,6 +2035,9 @@ export const messages: Catalog = {
     testRun: 'Run simulation',
     testModel: 'Model',
     testDeviceId: 'Simulated Device ID (optional)',
+    testUserAgent: 'Simulated User-Agent (optional)',
+    testUserAgentPlaceholder:
+      'antigravity/hub/2.39.0 (aidev_client; os_type=windows; arch=amd64; cl=1038497264)',
     testHasTools: 'Includes tools',
     testSystem: 'Client System Prompt (optional)',
     testSystemPlaceholder: 'Paste system prompt to test…',

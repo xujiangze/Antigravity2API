@@ -35,6 +35,7 @@ export function TestInterceptDialog({
   const [effort, setEffort] = useState('none')
   const [hasTools, setHasTools] = useState(false)
   const [deviceId, setDeviceId] = useState('')
+  const [userAgent, setUserAgent] = useState('')
 
   const gateNames: Record<StageId, string> = {
     device: m.gateDevice,
@@ -59,6 +60,7 @@ export function TestInterceptDialog({
       reasoning_effort: effort === 'none' ? '' : effort,
       has_tools: hasTools,
       ...(deviceId.trim() ? { device_id: deviceId.trim() } : {}),
+      ...(userAgent.trim() ? { user_agent: userAgent.trim() } : {}),
     })
   }
 
@@ -145,6 +147,21 @@ export function TestInterceptDialog({
                 }}
               />
             </div>
+          </div>
+
+          <div className="flex flex-col gap-1">
+            <label htmlFor="test-user-agent" className="text-xs font-medium text-foreground-muted">
+              {m.testUserAgent}
+            </label>
+            <Input
+              id="test-user-agent"
+              className="font-mono text-xs"
+              value={userAgent}
+              placeholder={m.testUserAgentPlaceholder}
+              onChange={(e) => {
+                setUserAgent(e.target.value)
+              }}
+            />
           </div>
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">

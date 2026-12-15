@@ -5,7 +5,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { Card, CardBody, CardHeader } from '@/components/ui/card'
-import { Input } from '@/components/ui/input'
+import { Input, Textarea } from '@/components/ui/input'
 import { ErrorState, Loading } from '@/components/ui/states'
 import { toast } from '@/components/ui/toast'
 import {
@@ -13,12 +13,12 @@ import {
   useSaveClientIdentities,
   useTestClientIdentities,
 } from '@/features/intercept/queries'
-import type { ClientIdentity } from '@/features/intercept/types'
+import type { ClientIdentity, ClientUABypass } from '@/features/intercept/types'
 import { errorMessage } from '@/lib/api'
 import { fill, useMessages } from '@/lib/i18n'
 
 // ClientIdentityEditor 维护客户端身份白名单：每条为客户端名称与完整身份句，保存后对新请求立即生效
-export function ClientIdentityEditor() {
+export function ClientIdentityEditor({ uaBypassDraft }: { uaBypassDraft?: ClientUABypass | null }) {
   const m = useMessages('intercept')
   const app = useMessages('app')
   const query = useClientIdentities()
@@ -27,6 +27,7 @@ export function ClientIdentityEditor() {
   // draft 只在当前数据版本上覆盖编辑内容，重新读取后回到服务端保存的列表
   const [draft, setDraft] = useState<{ key: number; rows: ClientIdentity[] } | null>(null)
   const [system, setSystem] = useState('')
+  const [userAgent, setUserAgent] = useState('')
 
   if (query.isError) {
     return (
@@ -63,6 +64,7 @@ export function ClientIdentityEditor() {
   const submit = () => {
     save.mutate(rows, {
       onSuccess: () => {
+        setDraft(null)
         toast({ title: m.identitiesSaved, tone: 'success' })
       },
       onError: (err) => {
@@ -70,6 +72,8 @@ export function ClientIdentityEditor() {
       },
     })
   }
+
+  const effectiveBypass = uaBypassDraft ?? query.data.ua_bypass
 
   return (
     <Card>
@@ -137,11 +141,24 @@ export function ClientIdentityEditor() {
         )}
 
         <div className="flex flex-col gap-2 border-t border-border pt-4">
+          <label htmlFor="identity-test-ua" className="text-xs font-medium text-foreground-muted">
+            {m.identityTestUserAgentLabel}
+          </label>
+          <Input
+            id="identity-test-ua"
+            className="font-mono text-xs"
+            placeholder={m.identityTestUserAgentPlaceholder}
+            value={userAgent}
+            onChange={(event) => {
+              setUserAgent(event.target.value)
+            }}
+          />
           <label htmlFor="identity-test" className="text-xs font-medium text-foreground-muted">
             {m.identityTestLabel}
           </label>
-          <Input
+          <Textarea
             id="identity-test"
+            rows={3}
             className="font-mono text-xs"
             placeholder={m.identityTestPlaceholder}
             value={system}
@@ -153,9 +170,13 @@ export function ClientIdentityEditor() {
             size="sm"
             className="w-fit"
             loading={test.isPending}
-            disabled={system.trim() === ''}
             onClick={() => {
-              test.mutate({ system, identities: rows })
+              test.mutate({
+                system,
+                ...(userAgent.trim() ? { user_agent: userAgent.trim() } : {}),
+                identities: rows,
+                ua_bypass: effectiveBypass,
+              })
             }}
           >
             <FlaskConical size={14} aria-hidden />
@@ -168,12 +189,21 @@ export function ClientIdentityEditor() {
           )}
           {test.data !== undefined && (
             <div className="flex flex-wrap items-center gap-2 text-sm">
-              <Badge tone={test.data.matched ? 'success' : 'warning'}>
-                {test.data.matched ? m.identityTestMatched : m.identityTestUnmatched}
+              <Badge tone={test.data.admitted ? 'success' : 'warning'}>
+                {test.data.ua_bypassed
+                  ? m.identityTestBypassed
+                  : test.data.matched
+                    ? m.identityTestMatched
+                    : m.identityTestUnmatched}
               </Badge>
               {test.data.matched && (
                 <span className="font-mono text-xs break-all text-foreground-muted">
                   {test.data.identity.name}
+                </span>
+              )}
+              {test.data.trigger_keyword && (
+                <span className="text-xs text-foreground-muted">
+                  {fill(m.identityTestTriggeredFallback, { keyword: test.data.trigger_keyword })}
                 </span>
               )}
             </div>

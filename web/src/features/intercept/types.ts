@@ -330,6 +330,7 @@ export interface TestInterceptInput {
   reasoning_effort?: string
   has_tools: boolean
   device_id?: string
+  user_agent?: string
 }
 
 export interface TestGateStep {
@@ -495,16 +496,29 @@ export interface ClientIdentity {
   sentence: string
 }
 
+// ClientUABypass 是准入 UA 豁免配置：开启后，标准 Antigravity UA 且原始系统提示不含任一豁免触发词的请求跳过客户端准入
+export interface ClientUABypass {
+  enabled: boolean
+  keywords: string[]
+}
+
 // ClientIdentitiesView 对应 GET/PUT /api/intercept/client-identities
 export interface ClientIdentitiesView {
   identities: ClientIdentity[]
   defaults: ClientIdentity[]
   customized: boolean
   mode: 'off' | 'observe' | 'enforce'
+  ua_bypass: ClientUABypass
+  ua_bypass_defaults: string[]
+  ua_bypass_customized: boolean
 }
 
 // ClientIdentityTest 对应 POST /api/intercept/client-identities/test
 export interface ClientIdentityTest {
+  admitted: boolean
   matched: boolean
   identity: ClientIdentity
+  ua_matched: boolean
+  ua_bypassed: boolean
+  trigger_keyword?: string
 }

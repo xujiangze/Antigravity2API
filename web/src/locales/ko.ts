@@ -1616,6 +1616,31 @@ export const messages: Catalog = {
     identityTestRun: '대조',
     identityTestMatched: '허용 목록과 일치',
     identityTestUnmatched: '허용 목록과 일치하지 않음',
+    identityTestUserAgentLabel: '요청 User-Agent (선택, UA 면제 시험용)',
+    identityTestUserAgentPlaceholder:
+      'antigravity/hub/2.39.0 (aidev_client; os_type=windows; arch=amd64; cl=1038497264)',
+    identityTestBypassed: 'UA 면제로 진입 검사 건너뜀',
+    identityTestTriggeredFallback:
+      '표준 UA와 일치하지만 트리거 단어 "{keyword}"가 감지되어 허용 목록 판정으로 전환됨',
+    uaBypassTitle: '진입 UA 면제',
+    uaBypassDescription:
+      '활성화하면 표준 Antigravity 공식 UA를 포함하고 원본 시스템 프롬프트에 트리거 단어가 없는 요청은 클라이언트 진입 검사를 건너뜁니다. 공식 소프트웨어 출처를 증명하지 않으며 후속 차단 관문은 그대로 적용됩니다.',
+    uaBypassEnabledLabel: '표준 Antigravity UA 면제 사용',
+    uaBypassEnabledHint:
+      'antigravity/hub/<ver> (aidev_client; os_type=...; arch=...; cl=...) 및 antigravity/ide/<ver> (aidev_client; os_type=...; arch=...) 형식만 일치하며 버전과 CL 번호는 고정하지 않습니다.',
+    uaBypassKeywordsLabel: '면제 트리거 단어 (줄당 하나)',
+    uaBypassKeywordsHint:
+      '이번 요청의 원본 시스템 프롬프트만 검사합니다(대소문자 무시, 공백 정규화, ASCII 단어 경계 일치). 하나라도 일치하면 면제를 취소하고 신원 허용 목록으로 판정합니다.',
+    uaBypassKeywordsPlaceholder: 'You are',
+    uaBypassResetDefault: '기본값 복원',
+    uaBypassSave: '면제 설정 저장',
+    uaBypassSaved: '진입 UA 면제 설정을 저장했습니다',
+    uaBypassUsingDefaults:
+      '기본 트리거 단어 You are를 사용 중입니다. 저장하면 이 호스트 설정으로 대체됩니다.',
+    uaBypassCustomized:
+      '이 호스트에 저장된 트리거 단어를 사용 중입니다. 비우면 모든 표준 Antigravity UA가 면제됩니다.',
+    uaBypassEmptyHint:
+      '트리거 단어 목록이 비어 있습니다: 활성화 시 모든 표준 Antigravity UA 요청이 진입 검사를 건너뜁니다.',
     searchPromptMisses: '프롬프트, 모델, 출처 검색',
     missStatusFilter: '상태로 필터',
     missStatusAll: '전체',
@@ -1987,6 +2012,9 @@ export const messages: Catalog = {
     testRun: '테스트 실행',
     testModel: '모델',
     testDeviceId: '모의 기기 ID (선택)',
+    testUserAgent: '모의 User-Agent (선택)',
+    testUserAgentPlaceholder:
+      'antigravity/hub/2.39.0 (aidev_client; os_type=windows; arch=amd64; cl=1038497264)',
     testHasTools: '도구 선언 포함',
     testSystem: '클라이언트 System 프롬프트 (선택)',
     testSystemPlaceholder: '테스트할 system 프롬프트 입력…',

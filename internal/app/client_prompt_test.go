@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Mag1cFall/Antigravity2API/internal/api"
 	"github.com/Mag1cFall/Antigravity2API/internal/auth"
 	"github.com/Mag1cFall/Antigravity2API/internal/config"
 	"github.com/Mag1cFall/Antigravity2API/internal/intercept"
@@ -238,4 +239,133 @@ func TestAllowClientPrompt(t *testing.T) {
 			t.Fatalf("白名单应加入一条: %+v", view)
 		}
 	})
+}
+
+// TestClientIdentitiesUABypassAPI 验证准入 UA 豁免的读取、局部保存、白名单试匹配（含空系统提示）与全关试跑接口
+func TestClientIdentitiesUABypassAPI(t *testing.T) {
+	const hubUA = "antigravity/hub/2.39.0 (aidev_client; os_type=windows; arch=amd64; cl=1038497264)"
+	s, _ := newClientPromptServer(t, intercept.ClientPromptEnforce, nil)
+	handler := s.admin()
+
+	call := func(method, path, body string) (int, map[string]any) {
+		t.Helper()
+		var request *http.Request
+		if body == "" {
+			request = httptest.NewRequest(method, path, nil)
+		} else {
+			request = httptest.NewRequest(method, path, strings.NewReader(body))
+			request.Header.Set("Content-Type", "application/json")
+		}
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, request)
+		var payload map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+			t.Fatalf("%s %s 返回的不是 JSON: %d %s", method, path, rec.Code, rec.Body.String())
+		}
+		return rec.Code, payload
+	}
+
+	// 初始视图：默认关闭，预置 You are
+	code, payload := call(http.MethodGet, "/api/intercept/client-identities", "")
+	if code != http.StatusOK || payload["customized"] != false || payload["ua_bypass_customized"] != false {
+		t.Fatalf("初始视图 = %d %s", code, payload)
+	}
+	bypass, _ := payload["ua_bypass"].(map[string]any)
+	keywords, _ := bypass["keywords"].([]any)
+	if bypass["enabled"] != false || len(keywords) != 1 || keywords[0] != "You are" {
+		t.Fatalf("默认 ua_bypass = %+v", bypass)
+	}
+
+	// 空 PUT 应返回 400
+	if code, _ := call(http.MethodPut, "/api/intercept/client-identities", `{}`); code != http.StatusBadRequest {
+		t.Fatalf("空 PUT 应返回 400: %d", code)
+	}
+
+	// 仅更新 ua_bypass，不改动 identities
+	code, payload = call(http.MethodPut, "/api/intercept/client-identities", `{"ua_bypass":{"enabled":true,"keywords":["You are","你是"]}}`)
+	if code != http.StatusOK || payload["customized"] != false || payload["ua_bypass_customized"] != true {
+		t.Fatalf("仅更新 ua_bypass 后的视图 = %d %s", code, payload)
+	}
+
+	// 仅更新 identities，保留已保存的 ua_bypass
+	code, payload = call(http.MethodPut, "/api/intercept/client-identities", `{"identities":[{"name":"Kilo","sentence":"You are Kilo, a skilled engineer."}]}`)
+	if code != http.StatusOK || payload["customized"] != true {
+		t.Fatalf("仅更新 identities 后的视图 = %d %s", code, payload)
+	}
+	bypass, _ = payload["ua_bypass"].(map[string]any)
+	if bypass["enabled"] != true {
+		t.Fatalf("更新 identities 不应重置 ua_bypass: %+v", bypass)
+	}
+
+	// 试匹配：标准 UA + 空系统提示 → UA 豁免跳过准入
+	code, payload = call(http.MethodPost, "/api/intercept/client-identities/test", `{"user_agent":"`+hubUA+`","system":""}`)
+	if code != http.StatusOK || payload["admitted"] != true || payload["ua_bypassed"] != true || payload["matched"] != false || payload["ua_matched"] != true {
+		t.Fatalf("标准 UA + 空系统提示试匹配 = %d %s", code, payload)
+	}
+
+	// 试匹配：标准 UA + 含触发词的未知身份 → 回落白名单后未命中
+	code, payload = call(http.MethodPost, "/api/intercept/client-identities/test", `{"user_agent":"`+hubUA+`","system":"You are Roo, a skilled engineer."}`)
+	if code != http.StatusOK || payload["admitted"] != false || payload["ua_bypassed"] != false || payload["trigger_keyword"] != "You are" {
+		t.Fatalf("标准 UA 命中触发词试匹配 = %d %s", code, payload)
+	}
+
+	// 试匹配：标准 UA + 含触发词的已知身份 → 回落白名单后命中 Kilo
+	code, payload = call(http.MethodPost, "/api/intercept/client-identities/test", `{"user_agent":"`+hubUA+`","system":"You are Kilo, a skilled engineer. Follow the plan."}`)
+	identity, _ := payload["identity"].(map[string]any)
+	if code != http.StatusOK || payload["admitted"] != true || payload["matched"] != true || payload["ua_bypassed"] != false || payload["trigger_keyword"] != "You are" || identity["name"] != "Kilo" {
+		t.Fatalf("标准 UA 回落命中白名单 = %d %s", code, payload)
+	}
+
+	// 全关试跑接口：带 user_agent 命中 UA 豁免
+	code, payload = call(http.MethodPost, "/api/intercept/test", `{"model":"gemini-4-pro","user_agent":"`+hubUA+`","system":"","user":"hello","has_tools":false}`)
+	if code != http.StatusOK || payload["blocked"] != false {
+		t.Fatalf("全关试跑 UA 豁免 = %d %s", code, payload)
+	}
+	steps, _ := payload["steps"].([]any)
+	lastStep, _ := steps[len(steps)-1].(map[string]any)
+	if lastStep["gate"] != intercept.GateClientPrompt || lastStep["status"] != "passed" || lastStep["detail"] != "ua-bypass" {
+		t.Fatalf("全关试跑第 6 步 = %+v", lastStep)
+	}
+}
+
+// TestPublicHTTPAdmissionUABypass 验证公开 HTTP 入口经 recordPublic -> ResolveDevice -> Generate -> Admit 的端到端 UA 豁免链路
+func TestPublicHTTPAdmissionUABypass(t *testing.T) {
+	const hubUA = "antigravity/hub/2.39.0 (aidev_client; os_type=windows; arch=amd64; cl=1038497264)"
+	s, _ := newClientPromptServer(t, intercept.ClientPromptEnforce, nil)
+	if _, err := s.deps.Intercept.SaveClientUABypass(intercept.ClientUABypass{Enabled: true, Keywords: []string{"You are"}}); err != nil {
+		t.Fatal(err)
+	}
+	public := s.recordPublic(api.NewHandler(recordingService{Service: s.deps.Service, server: s}, api.Options{
+		APIKeys: func() []string { return nil },
+	}))
+
+	send := func(ua, body string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		if ua != "" {
+			req.Header.Set("User-Agent", ua)
+		}
+		rec := httptest.NewRecorder()
+		public.ServeHTTP(rec, req)
+		return rec
+	}
+
+	// 1) 标准 Antigravity UA + 无 system 消息 → 跳过客户端准入（后续因测试池无账户返回非 400 的 503，而不是客户端准入 400）
+	rec := send(hubUA, `{"model":"gemini-2.5-flash","messages":[{"role":"user","content":"hello"}]}`)
+	if rec.Code == http.StatusBadRequest {
+		t.Fatalf("标准 UA + 空系统提示应跳过客户端准入，不应被 400 拦下: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// 2) 标准 Antigravity UA + 第三方 system 消息含 "You are" → 回落白名单被 400 拦下
+	rec = send(hubUA, `{"model":"gemini-2.5-flash","messages":[{"role":"system","content":"You are Kilo, a skilled engineer."},{"role":"user","content":"hello"}]}`)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("标准 UA 命中触发词 You are 应回落白名单返回 400: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// 3) 非标准 UA + 无 system 消息 → 不豁免，被 400 拦下
+	rec = send("curl/8.7.1", `{"model":"gemini-2.5-flash","messages":[{"role":"user","content":"hello"}]}`)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("非标准 UA + 空系统提示应被客户端准入返回 400: %d %s", rec.Code, rec.Body.String())
+	}
 }

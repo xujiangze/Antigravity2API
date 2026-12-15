@@ -9,7 +9,9 @@ import { Segmented } from '@/components/ui/segmented'
 import { ErrorState, Loading } from '@/components/ui/states'
 import { toast } from '@/components/ui/toast'
 import { ClientIdentityEditor } from '@/features/intercept/ClientIdentityEditor'
+import { ClientUABypassCard } from '@/features/intercept/ClientUABypassCard'
 import { PromptMissesTab } from '@/features/intercept/PromptMissesTab'
+import type { ClientUABypass } from '@/features/intercept/types'
 import { useSaveSettings, useSettings } from '@/features/settings/queries'
 import { errorMessage } from '@/lib/api'
 import { fill, useMessages } from '@/lib/i18n'
@@ -34,6 +36,7 @@ export function ClientPromptGateSettings({
   const settings = useSettings()
   const save = useSaveSettings()
   const [edit, setEdit] = useState<ClientPromptMode | null>(null)
+  const [uaBypassDraft, setUABypassDraft] = useState<ClientUABypass | null>(null)
 
   const saved = settings.data ? readMode(settings.data.values) : null
   const dirty = saved !== null && edit !== null && edit !== saved
@@ -130,7 +133,8 @@ export function ClientPromptGateSettings({
           </FormRow>
         </CardBody>
       </Card>
-      <ClientIdentityEditor />
+      <ClientUABypassCard onDraftChange={setUABypassDraft} />
+      <ClientIdentityEditor uaBypassDraft={uaBypassDraft} />
       <PromptMissesTab />
     </div>
   )

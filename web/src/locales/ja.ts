@@ -1641,6 +1641,31 @@ export const messages: Catalog = {
     identityTestRun: '照合',
     identityTestMatched: '許可リストに一致',
     identityTestUnmatched: '許可リストに一致しません',
+    identityTestUserAgentLabel: 'リクエスト User-Agent（任意・UA 免除の試算用）',
+    identityTestUserAgentPlaceholder:
+      'antigravity/hub/2.39.0 (aidev_client; os_type=windows; arch=amd64; cl=1038497264)',
+    identityTestBypassed: 'UA 免除により准入をスキップ',
+    identityTestTriggeredFallback:
+      '標準 UA に一致しましたがトリガー語「{keyword}」を検出したため許可リスト判定へ戻りました',
+    uaBypassTitle: '准入 UA 免除',
+    uaBypassDescription:
+      '有効にすると、標準の Antigravity 公式 UA を持ち、元のシステムプロンプトにトリガー語が含まれないリクエストはクライアント准入をスキップします。公式由来を証明するものではなく、後続の検閲は通常通り実行されます。',
+    uaBypassEnabledLabel: '標準 Antigravity UA 免除を有効にする',
+    uaBypassEnabledHint:
+      'antigravity/hub/<ver> (aidev_client; os_type=...; arch=...; cl=...) と antigravity/ide/<ver> (aidev_client; os_type=...; arch=...) のみ一致します（バージョン番号と CL は固定しません）。',
+    uaBypassKeywordsLabel: '免除トリガー語（1 行に 1 件）',
+    uaBypassKeywordsHint:
+      '今回の元のシステムプロンプトのみを走査します（大文字小文字無視・空白正規化・ASCII 単語境界一致）。いずれかに一致すると免除を解除し許可リストで判定します。',
+    uaBypassKeywordsPlaceholder: 'You are',
+    uaBypassResetDefault: '初期値に戻す',
+    uaBypassSave: '免除設定を保存',
+    uaBypassSaved: '准入 UA 免除設定を保存しました',
+    uaBypassUsingDefaults:
+      '既定のトリガー語 You are を使用中です。保存するとこのホストの設定に置き換わります。',
+    uaBypassCustomized:
+      'このホストに保存されたトリガー語を使用中です。空にするとすべての標準 Antigravity UA が免除されます。',
+    uaBypassEmptyHint:
+      'トリガー語が空です：有効時はすべての標準 Antigravity UA リクエストが准入をスキップします。',
     searchPromptMisses: 'プロンプト、モデル、送信元を検索',
     missStatusFilter: '状態で絞り込み',
     missStatusAll: 'すべて',
@@ -2009,6 +2034,9 @@ export const messages: Catalog = {
     testRun: 'テストを実行',
     testModel: 'モデル',
     testDeviceId: '模擬デバイス ID（任意）',
+    testUserAgent: '模擬 User-Agent（任意）',
+    testUserAgentPlaceholder:
+      'antigravity/hub/2.39.0 (aidev_client; os_type=windows; arch=amd64; cl=1038497264)',
     testHasTools: 'ツール宣言あり',
     testSystem: 'クライアント System（任意）',
     testSystemPlaceholder: 'テストする system プロンプトを入力…',

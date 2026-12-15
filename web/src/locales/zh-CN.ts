@@ -1531,6 +1531,27 @@ export const messages = {
     identityTestRun: '试匹配',
     identityTestMatched: '命中白名单',
     identityTestUnmatched: '未命中白名单',
+    identityTestUserAgentLabel: '请求 User-Agent（可选，用于试跑准入 UA 豁免）',
+    identityTestUserAgentPlaceholder:
+      'antigravity/hub/2.39.0 (aidev_client; os_type=windows; arch=amd64; cl=1038497264)',
+    identityTestBypassed: 'UA 豁免跳过准入',
+    identityTestTriggeredFallback: 'UA 符合标准但命中触发词「{keyword}」，已回落白名单判定',
+    uaBypassTitle: '准入 UA 豁免',
+    uaBypassDescription:
+      '开启后，当请求携带现行标准 Antigravity 官方 UA 且原始系统提示不含任一豁免触发词时，跳过客户端准入；不证明请求来自官方软件，也不绕过后续风控。',
+    uaBypassEnabledLabel: '启用标准反重力 UA 豁免',
+    uaBypassEnabledHint:
+      '仅匹配 antigravity/hub/<ver> (aidev_client; os_type=...; arch=...; cl=...) 与 antigravity/ide/<ver> (aidev_client; os_type=...; arch=...)，不锁死具体版本号与构建号。',
+    uaBypassKeywordsLabel: '豁免触发词（每行一条）',
+    uaBypassKeywordsHint:
+      '仅扫描本次提交的原始系统提示；忽略大小写、折叠空白，英文词按词边界匹配、中文词按包含匹配。命中任一词即取消豁免并回落身份白名单。',
+    uaBypassKeywordsPlaceholder: 'You are',
+    uaBypassResetDefault: '恢复默认',
+    uaBypassSave: '保存豁免配置',
+    uaBypassSaved: '已保存准入 UA 豁免配置',
+    uaBypassUsingDefaults: '当前使用默认触发词 You are；保存后以本机配置为准。',
+    uaBypassCustomized: '当前使用本机保存的触发词配置；清空后所有标准反重力 UA 都会直接豁免。',
+    uaBypassEmptyHint: '触发词列表为空：开启后所有标准 Antigravity UA 请求都会直接跳过客户端准入。',
     searchPromptMisses: '搜索系统提示、模型或来源',
     missStatusFilter: '按状态筛选',
     missStatusAll: '全部',
@@ -1893,6 +1914,9 @@ export const messages = {
     testRun: '开始试跑',
     testModel: '模型',
     testDeviceId: '模拟设备标识（可选）',
+    testUserAgent: '模拟 User-Agent（可选）',
+    testUserAgentPlaceholder:
+      'antigravity/hub/2.39.0 (aidev_client; os_type=windows; arch=amd64; cl=1038497264)',
     testHasTools: '携带工具声明',
     testSystem: '客户端 System 提示词（可选）',
     testSystemPlaceholder: '粘贴要测试的 system 提示词…',
