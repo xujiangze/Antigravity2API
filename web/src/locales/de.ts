@@ -938,6 +938,7 @@ export const messages: Catalog = {
     now: 'Jetzt',
   },
   requests: {
+    usageUnknown: 'Nicht gemeldet',
     failCapacity:
       'Google hat für dieses Modell gerade keine Kapazität; später erneut versuchen oder ein anderes Modell wählen',
     failQuota: 'Das Kontingent des Kontos ist aufgebraucht; nach dem Zurücksetzen wieder nutzbar',
@@ -1074,6 +1075,11 @@ export const messages: Catalog = {
     upstreamUrl: 'Upstream-URL',
   },
   settings: {
+    passthrough: 'Gemini-Durchleitung',
+    passthroughHint:
+      'Nur Gemini-Generierungsanfragen von Antigravity-Clients. Authentifizierung, Risikoprüfung und Kontowahl bleiben aktiv. Keine Änderungen, Wiederholungen oder Speicherung von Inhalten. Gilt nach dem Speichern für neue Anfragen.',
+    standardOnly:
+      'Ausgegraute Einstellungen gelten nur im Standardmodus. Gespeicherte Werte bleiben erhalten.',
     title: 'Einstellungen',
     sections: 'Einstellungsbereiche',
     service: 'Dienst',

@@ -70,11 +70,12 @@ function Labeled({ id, label, children }: { id?: string; label: string; children
 }
 
 // ClientConfigs 按客户端给出可直接复制的配置与导入链接，模型取自所选 API key 能调用的公开目录，key 取自已保存的 API key；读到 API key 与模型目录之前不生成配置，复制任一配置即完成引导的第三步
-export function ClientConfigs() {
+export function ClientConfigs({ passthrough = false }: { passthrough?: boolean }) {
   const m = useMessages('connect')
   const app = useMessages('app')
   const [params, setParams] = useSearchParams()
-  const client = clients.find((item) => item.id === params.get('client')) ?? claudeCode
+  const selected = passthrough ? 'agy' : params.get('client')
+  const client = clients.find((item) => item.id === selected) ?? claudeCode
   const catalog = useModels()
   const { settings, keys, names } = useApiKeys()
   const [choice, setChoice] = useState<{
@@ -94,7 +95,7 @@ export function ClientConfigs() {
     keys[0] ??
     'antigravity2api'
   const hasRealKey = keys.length > 0
-  const available = useCallableModels(hasRealKey ? key : undefined)
+  const available = useCallableModels(hasRealKey ? key : undefined, passthrough)
   const models = available.models
   const chosen = (id?: string) => (models.some((model) => model.id === id) ? id : undefined)
   const flashDefault = pick(models, (model) => model.id.includes('flash'))
@@ -103,6 +104,7 @@ export function ClientConfigs() {
     (client.tiers ? pick(models, (model) => /anthropic/i.test(model.provider ?? '')) : flashDefault)
   const protocol = protocols[client.id] ?? client.protocols[0]
   const input: ClientInput = {
+    passthrough,
     origin: serviceOrigin(),
     key,
     displayKey: hasRealKey ? maskKey(key) : key,
@@ -147,7 +149,7 @@ export function ClientConfigs() {
       />
     </Labeled>
   )
-  const links = client.links?.(input) ?? []
+  const links = passthrough ? [] : (client.links?.(input) ?? [])
   const steps = client.steps(input)
   return (
     <Primitive.Root
@@ -156,30 +158,32 @@ export function ClientConfigs() {
         changeParams(setParams, { client: value })
       }}
     >
-      <Primitive.List aria-label={m.clientLabel} className="relative flex flex-col gap-1">
-        <Indicator active="[data-state=active]" className="rounded-md bg-muted" />
-        {groups.map((group) => (
-          <div key={group.id} className="grid gap-x-3 gap-y-1 sm:grid-cols-[96px_minmax(0,1fr)]">
-            <span className="text-xs leading-[32px] text-foreground-muted max-sm:leading-normal">
-              {m[group.label]}
-            </span>
-            <div className="flex flex-wrap gap-1">
-              {clients
-                .filter((item) => item.group === group.id)
-                .map((item) => (
-                  <Primitive.Trigger
-                    key={item.id}
-                    value={item.id}
-                    className="relative inline-flex h-control-sm shrink-0 items-center gap-2 rounded-md px-3 text-sm whitespace-nowrap text-foreground-muted transition-colors duration-200 ease-out hover:text-foreground data-[state=active]:text-foreground data-[state=inactive]:hover:bg-hover pointer-coarse:h-touch"
-                  >
-                    <ClientIcon client={item} className="size-4" />
-                    {item.name}
-                  </Primitive.Trigger>
-                ))}
+      {!passthrough && (
+        <Primitive.List aria-label={m.clientLabel} className="relative flex flex-col gap-1">
+          <Indicator active="[data-state=active]" className="rounded-md bg-muted" />
+          {groups.map((group) => (
+            <div key={group.id} className="grid gap-x-3 gap-y-1 sm:grid-cols-[96px_minmax(0,1fr)]">
+              <span className="text-xs leading-[32px] text-foreground-muted max-sm:leading-normal">
+                {m[group.label]}
+              </span>
+              <div className="flex flex-wrap gap-1">
+                {clients
+                  .filter((item) => item.group === group.id)
+                  .map((item) => (
+                    <Primitive.Trigger
+                      key={item.id}
+                      value={item.id}
+                      className="relative inline-flex h-control-sm shrink-0 items-center gap-2 rounded-md px-3 text-sm whitespace-nowrap text-foreground-muted transition-colors duration-200 ease-out hover:text-foreground data-[state=active]:text-foreground data-[state=inactive]:hover:bg-hover pointer-coarse:h-touch"
+                    >
+                      <ClientIcon client={item} className="size-4" />
+                      {item.name}
+                    </Primitive.Trigger>
+                  ))}
+              </div>
             </div>
-          </div>
-        ))}
-      </Primitive.List>
+          ))}
+        </Primitive.List>
+      )}
       <Primitive.Content
         value={client.id}
         className="mt-4 flex flex-col border-t border-border data-[state=active]:animate-fade-in"
@@ -205,7 +209,7 @@ export function ClientConfigs() {
           )}
         </div>
         <div className="flex flex-wrap items-end gap-4 border-b border-border py-4 empty:hidden">
-          {!client.noModel &&
+          {(passthrough || !client.noModel) &&
             models.length > 0 &&
             modelSelect('client-model-' + client.id, m.model, modelID, 'model')}
           {client.tiers &&
@@ -264,20 +268,24 @@ export function ClientConfigs() {
           )}
         </div>
         <div className="flex flex-col gap-4 pt-4">
-          {catalog.isError ? (
+          {catalog.isError || available.error ? (
             <Callout tone="error" role="alert">
-              <p>{fill(m.modelsFailed, { message: catalog.error.message })}</p>
+              <p>
+                {fill(m.modelsFailed, {
+                  message: (available.error ?? catalog.error)?.message ?? '',
+                })}
+              </p>
             </Callout>
           ) : (
             models.length === 0 &&
-            !client.noModel && (
+            (passthrough || !client.noModel) && (
               <Callout tone="muted">
                 <p>{m.noModels}</p>
               </Callout>
             )
           )}
           {keys.length === 0 && <p className="text-xs text-foreground-muted">{m.keyNone}</p>}
-          <LocalClientSync client={client} input={input} />
+          {!passthrough && <LocalClientSync client={client} input={input} />}
           {links.length > 0 && (
             <div className="flex flex-wrap items-center gap-3">
               {links.map((link) => (

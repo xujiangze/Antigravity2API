@@ -160,6 +160,8 @@ type ImageConfig struct {
 
 // GenerateRequest 表示供应商无关的生成请求，Session 为客户端提供的会话标识
 type GenerateRequest struct {
+	// Gemini 非空时只从 Body 构造上游业务内容，其他字段仅供准入、风控和调度读取。
+	Gemini    *GeminiPayload   `json:"-"`
 	ID        string           `json:"id"`
 	Model     string           `json:"model"`
 	Session   string           `json:"session,omitempty"`
@@ -303,12 +305,14 @@ type GroundingSegment struct {
 
 // Event 表示协议核心输出的规范事件
 type Event struct {
-	Kind         EventKind     `json:"kind"`
-	Text         string        `json:"text,omitempty"`
-	ToolCall     *FunctionCall `json:"tool_call,omitempty"`
-	Media        *Blob         `json:"media,omitempty"`
-	Usage        *Usage        `json:"usage,omitempty"`
-	FinishReason string        `json:"finish_reason,omitempty"`
+	// Gemini 是透传模式解包后的原始业务帧，不从规范事件重建响应。
+	Gemini       json.RawMessage `json:"-"`
+	Kind         EventKind       `json:"kind"`
+	Text         string          `json:"text,omitempty"`
+	ToolCall     *FunctionCall   `json:"tool_call,omitempty"`
+	Media        *Blob           `json:"media,omitempty"`
+	Usage        *Usage          `json:"usage,omitempty"`
+	FinishReason string          `json:"finish_reason,omitempty"`
 	// FinishMessage 为上游 candidate 的 finishMessage，只在结束事件上
 	FinishMessage string `json:"finish_message,omitempty"`
 	ProviderModel string `json:"provider_model,omitempty"`

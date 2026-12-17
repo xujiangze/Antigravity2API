@@ -91,8 +91,10 @@ func DefaultPolicy() Policy {
 
 // CheckInput 是一次前置风控检查所需的完整请求特征
 type CheckInput struct {
-	Device ClientDevice
-	Model  string
+	// MetadataOnly 禁止在拒答缓存、设备记次、封禁与命中记录中保存正文片段。
+	MetadataOnly bool
+	Device       ClientDevice
+	Model        string
 	// ClientPrompt 是第 6 关客户端识别的输入，见 ClientPrompt；为 nil 时视为请求没有系统提示
 	ClientPrompt      *ClientPrompt
 	SanitizedSystem   string
@@ -694,6 +696,9 @@ func (e *Engine) CheckTimed(input CheckInput) (PreparedPrompt, Timing, error) {
 	var at time.Time
 	at = time.Now()
 	prepared := PreparePromptWithOptions(input.SanitizedSystem, input.SanitizedContents, input.Suffix, prepOpts)
+	if input.MetadataOnly {
+		prepared.UserPreview, prepared.SystemPreview = "", ""
+	}
 	timing.Prepare = microsSince(at)
 
 	at = time.Now()
@@ -731,7 +736,7 @@ func (e *Engine) CheckTimed(input CheckInput) (PreparedPrompt, Timing, error) {
 		timing.Distill = microsSince(at)
 		if hit != nil {
 			reason := "distill:" + hit.Layer
-			if hit.Evidence != "" {
+			if !input.MetadataOnly && hit.Evidence != "" {
 				reason += " (" + hit.Evidence + ")"
 			}
 			e.applyEnforcementLocked(now, device, hit.Action, prepared.CombinedHash, reason, preview)
@@ -765,7 +770,7 @@ func (e *Engine) CheckTimed(input CheckInput) (PreparedPrompt, Timing, error) {
 				}
 			} else {
 				reason := "nsfw:" + hit.Layer
-				if hit.Keyword != "" {
+				if !input.MetadataOnly && hit.Keyword != "" {
 					reason += " (" + hit.Keyword + ")"
 				}
 				e.applyEnforcementLocked(now, device, hit.Action, prepared.CombinedHash, reason, preview)
@@ -786,7 +791,7 @@ func (e *Engine) CheckTimed(input CheckInput) (PreparedPrompt, Timing, error) {
 		timing.Hard = microsSince(at)
 		if hit != nil {
 			reason := "hard_regex:" + hit.Category
-			if hit.Evidence != "" {
+			if !input.MetadataOnly && hit.Evidence != "" {
 				reason += " (" + hit.Evidence + ")"
 			}
 			e.applyEnforcementLocked(now, device, hit.Action, prepared.CombinedHash, reason, preview)

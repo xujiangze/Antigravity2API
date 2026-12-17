@@ -165,16 +165,20 @@ function MappingEditor({ saved, targets }: { saved: Mapping[]; targets: string[]
 // ModelMapping 是模型页的映射子页面，目录中不是别名的模型可作为映射目标
 export function ModelMapping() {
   const m = useMessages('models')
+  const config = useMessages('settings')
   const app = useMessages('app')
   const settings = useSettings()
   const models = useModels()
   const value = settings.data?.values.MODEL_MAPPING ?? ''
+  const passthrough = settings.data?.values.GEMINI_PASSTHROUGH === 'true'
   const saved = parseMapping(value)
   const aliases = new Set(saved.map((item) => item.alias))
   return (
     <Card>
       <CardBody className="flex flex-col gap-4 pt-4">
-        <p className="text-sm text-foreground-muted">{m.mappingHint}</p>
+        <p className="text-sm text-foreground-muted">
+          {passthrough ? config.standardOnly : m.mappingHint}
+        </p>
         {settings.isPending || models.isPending ? (
           <Loading label={app.loading} />
         ) : settings.isError ? (
@@ -192,11 +196,13 @@ export function ModelMapping() {
             onRetry={() => void models.refetch()}
           />
         ) : (
-          <MappingEditor
-            key={value}
-            saved={saved}
-            targets={models.data.models.map((model) => model.id).filter((id) => !aliases.has(id))}
-          />
+          <div inert={passthrough} className="inert:opacity-50">
+            <MappingEditor
+              key={value}
+              saved={saved}
+              targets={models.data.models.map((model) => model.id).filter((id) => !aliases.has(id))}
+            />
+          </div>
         )}
       </CardBody>
     </Card>

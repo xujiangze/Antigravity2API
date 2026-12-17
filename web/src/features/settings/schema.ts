@@ -109,6 +109,7 @@ export function settingsSchema(m: SchemaMessages, passwordSet: boolean) {
       ACCOUNT_SWITCH_INTERVAL: z.string().regex(/^(off|[1-9]\d*)$/, m.errHedge),
       NONSTREAM_KEEPALIVE: z.boolean(),
       FAKE_STREAM: z.boolean(),
+      GEMINI_PASSTHROUGH: z.boolean(),
       QUOTA_REFRESH_INTERVAL: z
         .string()
         .trim()
@@ -211,6 +212,7 @@ export function toForm(settings: Settings): SettingsForm {
     ACCOUNT_SWITCH_INTERVAL: v('ACCOUNT_SWITCH_INTERVAL'),
     NONSTREAM_KEEPALIVE: bool('NONSTREAM_KEEPALIVE'),
     FAKE_STREAM: bool('FAKE_STREAM'),
+    GEMINI_PASSTHROUGH: bool('GEMINI_PASSTHROUGH'),
     QUOTA_REFRESH_INTERVAL: v('QUOTA_REFRESH_INTERVAL'),
     QUOTA_RESERVE_PERCENT: num('QUOTA_RESERVE_PERCENT'),
     QUOTA_PACING: bool('QUOTA_PACING'),

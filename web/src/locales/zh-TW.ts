@@ -876,6 +876,7 @@ export const messages: Catalog = {
     now: '現在',
   },
   requests: {
+    usageUnknown: '未回報',
     failCapacity: 'Google 這個模型暫時沒有算力，請稍後重試或改用其他模型',
     failQuota: '帳號額度已用完，恢復後可再使用',
     failPaced: '帳號配速中，恢復後可再使用',
@@ -1005,6 +1006,10 @@ export const messages: Catalog = {
     upstreamUrl: '上游網址',
   },
   settings: {
+    passthrough: 'Gemini 透傳模式',
+    passthroughHint:
+      '僅接受 Antigravity 用戶端的 Gemini 生成請求。保留驗證、風控和帳戶調度；不改寫內容、不重試、不儲存正文。儲存後僅影響新請求。',
+    standardOnly: '灰色選項僅在標準模式下生效。已保留原設定，切回後恢復。',
     title: '設定',
     sections: '設定分類',
     service: '服務',

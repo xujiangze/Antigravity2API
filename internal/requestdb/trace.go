@@ -356,7 +356,7 @@ func (t *Trace) Finish(at time.Time, status int, cause error, message string, ca
 		}
 	case reason == "MAX_TOKENS":
 		row.State = StateLimited
-	case reason != "" && reason != "STOP":
+	case reason != "" && reason != "STOP" && reason != "CONTINUATION":
 		row.State, message = StateBlocked, t.finish
 	case row.ToolCalls > 0:
 		row.State = StateToolCalls

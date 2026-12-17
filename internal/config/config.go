@@ -33,6 +33,7 @@ var Keys = []string{
 	"API_KEYS",
 	"API_KEY_ACCOUNTS",
 	"API_KEY_NAMES",
+	"GEMINI_PASSTHROUGH",
 	"AUTH_DIR",
 	"RUNTIME_DIR",
 	"HIDE_DOCK_ICON",
@@ -153,8 +154,10 @@ type Config struct {
 	APIKeyAccounts map[string][]string
 	// APIKeyNames 是 API key 到备注名的映射，管理端以备注名显示该 key
 	APIKeyNames map[string]string
-	AuthDir     string
-	RuntimeDir  string
+	// GeminiPassthrough 仅接受 Gemini 接口，按请求固定运行模式（ADR 0011）。
+	GeminiPassthrough bool
+	AuthDir           string
+	RuntimeDir        string
 	// HideDockIcon 为真时 macOS 桌面版只显示菜单栏图标，不显示 Dock 图标
 	HideDockIcon  bool
 	ClientVersion string
@@ -434,6 +437,7 @@ func (c *Config) Set(values map[string]string) error {
 		c.RejectedRules = value
 	}
 	boolean("INTERCEPT_ENABLED", &c.InterceptEnabled)
+	boolean("GEMINI_PASSTHROUGH", &c.GeminiPassthrough)
 	boolean("INTERCEPT_HARD_RULES_ENABLED", &c.InterceptHardRulesEnabled)
 	if value, ok := values["INTERCEPT_HARD_RULES"]; ok {
 		c.InterceptHardRules = value
@@ -521,6 +525,7 @@ func (c Config) Values() map[string]string {
 		"FIRST_EVENT_HEDGE":            c.FirstEventHedge,
 		"FIRST_EVENT_HEDGE_MODELS":     strings.Join(c.FirstEventHedgeModels, ","),
 		"FIRST_EVENT_TIMEOUT":          c.FirstEventTimeout,
+		"GEMINI_PASSTHROUGH":           strconv.FormatBool(c.GeminiPassthrough),
 		"HIDE_DOCK_ICON":               strconv.FormatBool(c.HideDockIcon),
 		"HIDE_MODELS":                  strings.Join(c.HideModels, ","),
 		"INTERCEPT_CLIENT_PROMPT":      c.InterceptClientPrompt,

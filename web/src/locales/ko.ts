@@ -911,6 +911,7 @@ export const messages: Catalog = {
     now: '지금',
   },
   requests: {
+    usageUnknown: '미보고',
     failCapacity:
       'Google에 지금 이 모델의 여유 용량이 없습니다. 잠시 후 다시 시도하거나 다른 모델을 사용하세요',
     failQuota: '계정 할당량을 모두 사용했습니다. 초기화 후 다시 사용할 수 있습니다',
@@ -1045,6 +1046,10 @@ export const messages: Catalog = {
     upstreamUrl: '업스트림 URL',
   },
   settings: {
+    passthrough: 'Gemini 패스스루 모드',
+    passthroughHint:
+      'Antigravity 클라이언트의 Gemini 생성 요청만 허용합니다. 인증, 위험 검사, 계정 선택은 유지하며 내용 수정, 재시도, 본문 저장은 하지 않습니다. 저장 후 새 요청부터 적용됩니다.',
+    standardOnly: '회색 항목은 표준 모드에서만 적용됩니다. 기존 설정은 유지됩니다.',
     title: '설정',
     sections: '설정 섹션',
     service: '서비스',

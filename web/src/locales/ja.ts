@@ -927,6 +927,7 @@ export const messages: Catalog = {
     now: '現在',
   },
   requests: {
+    usageUnknown: '報告なし',
     failCapacity:
       'Google にこのモデルの空き容量が今ありません。時間をおいて再試行するか別のモデルを使ってください',
     failQuota: 'アカウントの割り当てを使い切りました。リセット後に再び使えます',
@@ -1061,6 +1062,10 @@ export const messages: Catalog = {
     upstreamUrl: '上流 URL',
   },
   settings: {
+    passthrough: 'Gemini パススルーモード',
+    passthroughHint:
+      'Antigravity クライアントの Gemini 生成リクエストのみを受け付けます。認証、リスク検査、アカウント選択は維持し、書き換え、再試行、本文の保存は行いません。保存後の新規リクエストに適用します。',
+    standardOnly: 'グレーの項目は標準モード専用です。設定値は保持されます。',
     title: '設定',
     sections: '設定のセクション',
     service: 'サービス',

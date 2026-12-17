@@ -122,6 +122,9 @@ func priceAt(model string, at time.Time, input int64) (price, bool) {
 
 // rowCost 返回请求记录的估算费用，回答中有图片时回复 token 按图片输出单价计，模型没有单价且消耗了 token 时为 nil
 func rowCost(row *Row) *float64 {
+	if len(row.Attempts) > 0 && row.Attempts[0].UsageUnknown {
+		return nil
+	}
 	value, ok := priceAt(row.UpstreamModel, row.Time, row.InputTokens)
 	if !ok && row.InputTokens+row.ReasoningTokens+row.ReplyTokens > 0 {
 		return nil

@@ -178,7 +178,7 @@ func (s *Service) Generate(ctx context.Context, request antigravity.GenerateRequ
 	// 客户端准入在提示词处理与分配账户之前执行：只看本次请求提交的原始系统级身份文本
 	var admissionUS int64
 	admitted := true
-	if !request.Internal {
+	if request.Gemini == nil && !request.Internal {
 		at := time.Now()
 		var err error
 		admitted, err = s.intercept.Admit(time.Now().UTC(), device, request.Model, request.ClientIdentity)
@@ -188,8 +188,11 @@ func (s *Service) Generate(ctx context.Context, request antigravity.GenerateRequ
 			return nil, err
 		}
 	}
-	request.System = dropBilling(request.System)
-	sanitizedSystem, sanitizedContents, _ := prompt.Scan(request.System, request.Contents)
+	sanitizedSystem, sanitizedContents := request.System, request.Contents
+	if request.Gemini == nil {
+		request.System = dropBilling(request.System)
+		sanitizedSystem, sanitizedContents, _ = prompt.Scan(request.System, request.Contents)
+	}
 	scanUS := time.Since(checkStarted).Microseconds() - admissionUS
 	hasTools := len(request.Tools.Functions) > 0 || len(request.Tools.GoogleSearch) > 0 || request.Tools.Search != nil
 	prepared, timing, err := s.intercept.CheckTimed(intercept.CheckInput{
@@ -201,7 +204,8 @@ func (s *Service) Generate(ctx context.Context, request antigravity.GenerateRequ
 		MaxOutputTokens:   request.Config.MaxOutputTokens,
 		ThinkingBudget:    request.Config.ThinkingBudget,
 		ReasoningEffort:   request.Config.ReasoningEffort,
-		HasTools:          hasTools,
+		HasTools:          hasTools || request.Gemini != nil && request.Gemini.HasTools,
+		MetadataOnly:      request.Gemini != nil,
 	})
 	// 被风控拦下的请求同样记下各关耗时，写入账本的记录以完成时间为准
 	requestdb.TraceFrom(ctx).SetCheck(requestdb.CheckTiming{
@@ -216,9 +220,15 @@ func (s *Service) Generate(ctx context.Context, request antigravity.GenerateRequ
 		Total:   time.Since(checkStarted).Microseconds(),
 	})
 	if err != nil {
+		if blocked, ok := errors.AsType[*intercept.BlockedError](err); ok && request.Gemini != nil {
+			blocked.Keyword, blocked.Rule, blocked.Reason = "", "", ""
+		}
 		return nil, err
 	}
 	trace := requestdb.TraceFrom(ctx)
+	if request.Gemini != nil && prepared.Shadow != nil {
+		prepared.Shadow.Keyword, prepared.Shadow.Rule = "", ""
+	}
 	if !admitted {
 		trace.SetIntercept(requestdb.InterceptVerdict{
 			Kind:    "shadow",
@@ -243,6 +253,9 @@ func (s *Service) Generate(ctx context.Context, request antigravity.GenerateRequ
 			return
 		}
 		if refusal, ok := intercept.ClassifyUpstreamRefusal(err, s.quotaAvailable(accountID, catalog)); ok {
+			if request.Gemini != nil {
+				refusal.Message = ""
+			}
 			if refusalRecorded.CompareAndSwap(false, true) {
 				trace.SetIntercept(requestdb.InterceptVerdict{
 					Kind:    "upstream_refusal",
@@ -253,6 +266,9 @@ func (s *Service) Generate(ctx context.Context, request antigravity.GenerateRequ
 				s.intercept.RecordUpstreamRefusal(device, request.Model, prepared, refusal)
 			}
 		}
+	}
+	if request.Gemini != nil {
+		return s.passthrough(ctx, request, onRefusal)
 	}
 	cfg := s.live.Load()
 	composer, err := s.composer(cfg)
@@ -676,9 +692,13 @@ func (s *Service) fail(ctx context.Context, current *account, model antigravity.
 		return false
 	}
 	if unauthorized(err) {
-		slog.WarnContext(ctx, "账户认证失败，移出调度 | 错误="+err.Error(), "source", current.id)
+		reason := err.Error()
+		if antigravity.GeminiPassthrough(ctx) {
+			reason = "authorization failed"
+		}
+		slog.WarnContext(ctx, "账户认证失败，移出调度 | 错误="+reason, "source", current.id)
 		s.mu.Lock()
-		s.stop(current.id, "认证失败："+err.Error())
+		s.stop(current.id, "认证失败："+reason)
 		s.mu.Unlock()
 		return true
 	}
@@ -728,10 +748,19 @@ func (s *Service) fail(ctx context.Context, current *account, model antigravity.
 			}
 		}()
 	case reason == "MODEL_CAPACITY_EXHAUSTED":
+		if antigravity.GeminiPassthrough(ctx) {
+			return false
+		}
 		slog.WarnContext(ctx, "模型容量不足，换账户重试 | 模型="+model.ID, "source", current.id)
 	case upstream.Status == http.StatusBadRequest && strings.Contains(message, "incomplete envelope: unexpected EOF"):
+		if antigravity.GeminiPassthrough(ctx) {
+			return false
+		}
 		slog.WarnContext(ctx, "上游没有收到完整请求，换账户重试 | 模型="+model.ID, "source", current.id)
 	case upstream.ContentRejected() && s.quotaAvailable(current.id, model), isUsagePolicyRefusal(err):
+		if antigravity.GeminiPassthrough(ctx) {
+			return false
+		}
 		slog.WarnContext(ctx, fmt.Sprintf("上游拒绝请求内容，不冷却账户 | 原因=%d %s %s | 系统提示档位=%s", upstream.Status, state, message, tier), "source", current.id)
 		return false
 	case upstream.Status == http.StatusTooManyRequests:
@@ -833,11 +862,19 @@ func (s *Service) forbid(ctx context.Context, id string, upstream *antigravity.U
 	case reason == "VALIDATION_REQUIRED" || strings.Contains(message, "verify your account"):
 		slog.WarnContext(ctx, "账户需要验证，停止请求", "source", id)
 		s.mu.Lock()
-		s.stop(id, verifyReason(upstream.Body))
+		if antigravity.GeminiPassthrough(ctx) {
+			s.stop(id, verifyReason(nil))
+		} else {
+			s.stop(id, verifyReason(upstream.Body))
+		}
 		s.mu.Unlock()
 	case violated(upstream):
 		slog.ErrorContext(ctx, "账户违反服务条款，已停用", "source", id)
-		s.disable(id, "违反服务条款已停用："+upstream.Error())
+		if antigravity.GeminiPassthrough(ctx) {
+			s.disable(id, "违反服务条款已停用")
+		} else {
+			s.disable(id, "违反服务条款已停用："+upstream.Error())
+		}
 	default:
 		return false
 	}
@@ -858,6 +895,9 @@ var tosViolations = []string{"TOS_VIOLATION", "TOS_VIOLATION_CONTACT_SUPPORT", "
 func (s *Service) CountTokens(ctx context.Context, request antigravity.GenerateRequest) (int64, error) {
 	if err := s.intercept.CheckDevice(intercept.DeviceFrom(ctx).WithExplicit(request.ClientDevice)); err != nil {
 		return 0, err
+	}
+	if request.Gemini != nil {
+		return s.countGemini(request)
 	}
 	request.System = dropBilling(request.System)
 	composer, err := s.composer(s.live.Load())

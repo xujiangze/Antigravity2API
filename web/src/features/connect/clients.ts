@@ -41,6 +41,7 @@ export const protocolNames: Record<Protocol, string> = {
 
 // ClientInput 是生成客户端配置所需的服务地址、真实与展示用 API key、所选模型、Claude Code 四档模型、全部对话模型、终端、接入协议与界面文案
 export interface ClientInput {
+  passthrough: boolean
   origin: string
   key: string
   displayKey: string
@@ -410,6 +411,13 @@ export const claudeCode: Client = {
   ],
 }
 
+// 内置模型选择会把档位从 ID 中拆出。显式 URI 保留完整 ID，档位另行传给 agy。
+function agyCommand(input: ClientInput) {
+  const effort = /-(low|medium|high|xhigh)$/.exec(input.modelID)?.[1]
+  const model = quoteEnv(input.shell, 'gemini-api://' + input.modelID)
+  return `agy --model ${model}` + (effort ? ` --effort ${effort}` : '')
+}
+
 // clients 是接入页列出的客户端
 export const clients: Client[] = [
   claudeCode,
@@ -766,7 +774,7 @@ export const clients: Client[] = [
           ['GEMINI_API_KEY', key],
           ['GOOGLE_GEMINI_BASE_URL', input.origin],
         ],
-        'agy',
+        input.passthrough ? agyCommand(input) : 'agy',
       ),
     ],
     links: (input) => [

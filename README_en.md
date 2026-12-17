@@ -283,6 +283,12 @@ env_key = "ANTIGRAVITY2API_KEY"
 wire_api = "responses"
 ```
 
+## Gemini passthrough
+
+Enable **Settings → Service → Gemini passthrough** and save, or set `GEMINI_PASSTHROUGH=true`. Only new requests change modes. Connect generates an `agy` command with a full model ID visible to the selected API key. Use the server root as `GOOGLE_GEMINI_BASE_URL`, without `/v1beta`.
+
+Only Gemini generation, model listing and lookup, and local `countTokens` estimates are available. Generation requires an Antigravity identity declaration or a recognized title request. These signals do not prove official origin. Authentication, risk checks and account scheduling remain active. The gateway skips prompt processing, retries, automatic continuation and body logging. Clients may still retry. Non-streaming uses only the native upstream endpoint. See [ADR 0011](docs/adr/0011-gemini-passthrough-mode.md) for limitations.
+
 ## System Prompt Tiers
 
 The system instruction of every generation request combines the system prompt of the official client with the client's own system prompt. `SYSTEM_PROMPT` decides how much of the official part is kept:
@@ -312,6 +318,7 @@ Google rejects requests whose system prompt contains certain client identity sen
 | `LISTEN` | Listen address for public API, admin API and admin UI | `127.0.0.1:8017` |
 | `OPEN_UI` | Open the admin UI in the browser after CLI startup (`true` or `false`; explicit `--open-ui` takes precedence) | unset (opens when started without arguments) |
 | `API_KEYS` | Public API keys, comma separated | empty |
+| `GEMINI_PASSTHROUGH` | Enable Gemini-only passthrough instead of standard mode | `false` |
 | `API_KEY_ACCOUNTS` | Accounts bound to API keys (`key:account\|account`, comma separated) | empty |
 | `API_KEY_NAMES` | Display names for API keys (`key:name`, comma separated) | empty |
 | `AUTH_DIR` | Account directory | `auth` |

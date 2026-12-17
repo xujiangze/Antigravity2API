@@ -701,13 +701,18 @@ func pooled(own, other map[string]antigravity.QuotaBucket) bool {
 
 // Models 按账户顺序合并各账户目录并按 ID 去重
 func (p *Pool) Models() []antigravity.CatalogModel {
+	return p.ModelsFor(nil)
+}
+
+// ModelsFor 在合并目录之前对每个账户应用权限，避免另一账户的同名模型造成越权可见。
+func (p *Pool) ModelsFor(allow func(string, antigravity.CatalogModel) bool) []antigravity.CatalogModel {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	var models []antigravity.CatalogModel
 	seen := make(map[string]bool)
 	for _, e := range p.entries {
 		for _, model := range e.models {
-			if !seen[model.ID] {
+			if !seen[model.ID] && (allow == nil || allow(e.id, model)) {
 				seen[model.ID] = true
 				models = append(models, model)
 			}
@@ -861,6 +866,16 @@ func (p *Pool) Bind(session, id string, started time.Time) {
 		return
 	}
 	p.sessions[session] = binding{id: id, since: started, expires: p.now().Add(sessionTTL)}
+}
+
+// Bound 返回尚未过期的原账户。续接必须使用它，不能像普通会话粘连一样回退到其他账户。
+func (p *Pool) Bound(session string) string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if b, ok := p.sessions[session]; ok && p.now().Before(b.expires) {
+		return b.id
+	}
+	return ""
 }
 
 // sticky 返回会话粘连且仍有空闲槽位的候选账户

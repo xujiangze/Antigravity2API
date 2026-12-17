@@ -88,6 +88,7 @@ const fieldSection: Record<keyof SettingsForm, Section> = {
   RUNTIME_DIR: 'service',
   HIDE_DOCK_ICON: 'service',
   CLIENT_VERSION: 'service',
+  GEMINI_PASSTHROUGH: 'service',
   MEDIA_OUTPUT: 'service',
   MEDIA_BASE_URL: 'service',
   PROXY: 'network',
@@ -128,6 +129,20 @@ const fieldSection: Record<keyof SettingsForm, Section> = {
 
 // restartKeys 是 internal/config 的 RestartKeys，重启服务后才生效
 const restartKeys = new Set(['LISTEN', 'AUTH_DIR', 'RUNTIME_DIR'])
+
+const standardOnly = new Set([
+  'MEDIA_OUTPUT',
+  'MEDIA_BASE_URL',
+  'MAX_ACCOUNT_SWITCHES',
+  'MAX_QUOTA_SWITCHES',
+  'ACCOUNT_SWITCH_INTERVAL',
+  'FIRST_EVENT_HEDGE',
+  'FIRST_EVENT_HEDGE_MODELS',
+  'FIRST_EVENT_TIMEOUT',
+  'NONSTREAM_KEEPALIVE',
+  'FAKE_STREAM',
+  'REQUEST_LOG_BODIES',
+])
 
 // macDesktop 表示页面运行在 macOS 桌面版中，只有这时显示隐藏 Dock 图标一项
 const macDesktop = isDesktop && navigator.userAgent.includes('Mac')
@@ -444,6 +459,7 @@ function SettingsEditor({
   })
   const errors = form.formState.errors
   const dirty = Object.keys(form.formState.dirtyFields).length
+  const passthrough = useWatch({ control: form.control, name: 'GEMINI_PASSTHROUGH' })
   const [
     tier,
     systemTemplate,
@@ -551,9 +567,13 @@ function SettingsEditor({
     ) : restartKeys.has(key) ? (
       <Tag>{m.restart}</Tag>
     ) : undefined
-  // lock 在配置项由进程环境变量决定时禁用该行的控件
+  // 透传模式保留原值，切回标准模式后恢复。
   const lock = (key: string, row: ReactNode) =>
-    environment.has(key) ? (
+    passthrough && standardOnly.has(key) ? (
+      <div inert className="opacity-50">
+        {row}
+      </div>
+    ) : environment.has(key) ? (
       <fieldset disabled className="contents">
         {row}
       </fieldset>
@@ -655,6 +675,7 @@ function SettingsEditor({
   const toggle = (
     key:
       | 'HIDE_DOCK_ICON'
+      | 'GEMINI_PASSTHROUGH'
       | 'LOG_FILE'
       | 'REQUEST_LOG_BODIES'
       | 'ADMIN_AUTH_ENABLED'
@@ -806,6 +827,7 @@ function SettingsEditor({
     about: () => null,
     service: () => (
       <>
+        {toggle('GEMINI_PASSTHROUGH', m.passthrough, m.passthroughHint)}
         {text('LISTEN', m.listen, m.listenHint)}
         {text('AUTH_DIR', m.authDir, m.authDirHint, { browse: true })}
         {text('RUNTIME_DIR', m.runtimeDir, m.runtimeDirHint, { browse: true })}
@@ -1235,7 +1257,16 @@ function SettingsEditor({
         allow={(pathname) => pathname === '/settings' || pathname.startsWith('/settings/')}
       />
       <div key={section} className="animate-fade-in">
-        {body[section]()}
+        {passthrough && ['prompt', 'scheduling', 'logging', 'service'].includes(section) && (
+          <Callout tone="muted">{m.standardOnly}</Callout>
+        )}
+        {passthrough && section === 'prompt' ? (
+          <div inert className="opacity-50">
+            {body[section]()}
+          </div>
+        ) : (
+          body[section]()
+        )}
       </div>
       {showSaveBar && (
         <div className="fixed inset-x-4 bottom-6 z-sticky mx-auto flex w-fit max-w-dialog-wide animate-toast-in flex-wrap items-center justify-end gap-3 rounded-lg border border-border bg-surface py-3 pr-3 pl-4 shadow-popover">

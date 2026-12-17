@@ -922,6 +922,7 @@ export const messages: Catalog = {
     now: 'Now',
   },
   requests: {
+    usageUnknown: 'Not reported',
     failCapacity: 'Google has no capacity for this model right now; retry later or switch models',
     failQuota: 'The account’s quota is used up; it can be used again after the reset',
     failPaced: 'The account is pacing; it can be used again once it recovers',
@@ -1055,6 +1056,10 @@ export const messages: Catalog = {
     upstreamUrl: 'Upstream URL',
   },
   settings: {
+    passthrough: 'Gemini passthrough',
+    passthroughHint:
+      'Only Gemini generation requests from Antigravity clients are accepted. Authentication, risk checks and account scheduling stay on. No rewriting, retries or body logging. Applies to new requests after saving.',
+    standardOnly: 'Dimmed settings apply only in standard mode. Your saved values are preserved.',
     title: 'Settings',
     sections: 'Setting sections',
     service: 'Service',

@@ -5,7 +5,13 @@ import type { Account } from '@/features/accounts/types'
 import { statusKey } from '@/features/service/queries'
 
 // accountDependents 是账户列表、就绪状态或额度读取时间变化后需要重新读取的查询：模型目录与各模型的可用账户数、额度变化曲线、预热的模型列表、远程配对令牌（导入账户后失效）
-const accountDependents: QueryKey[] = [['models'], ['quota-snapshots'], ['warmup'], ['pairing']]
+const accountDependents: QueryKey[] = [
+  ['models'],
+  ['callable-models'],
+  ['quota-snapshots'],
+  ['warmup'],
+  ['pairing'],
+]
 
 // requestDependents 是请求结束后需要重新读取的查询：请求记录、最近请求与用量
 export const requestDependents: QueryKey[] = [['requests'], ['usage'], ['intercept']]
@@ -13,6 +19,7 @@ export const requestDependents: QueryKey[] = [['requests'], ['usage'], ['interce
 // settingsDependents 是保存设置后需要重新读取的查询：模型目录中的模型映射、PROXY 组成的代理池、上游拒绝句的自定义规则条数、风控概览，以及随管理登录配置变化的会话状态与服务状态
 export const settingsDependents: QueryKey[] = [
   ['models'],
+  ['callable-models'],
   ['proxies'],
   ['prompt', 'rejected'],
   ['intercept'],

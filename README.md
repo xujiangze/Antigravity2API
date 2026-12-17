@@ -283,6 +283,12 @@ env_key = "ANTIGRAVITY2API_KEY"
 wire_api = "responses"
 ```
 
+## Gemini 透传模式
+
+在 **设置 → 服务** 打开并保存，或设置 `GEMINI_PASSTHROUGH=true`。只影响新请求。接入页会按 API key 可见的完整模型 ID 生成 `agy` 命令。`GOOGLE_GEMINI_BASE_URL` 填服务根地址，不要追加 `/v1beta`。
+
+该模式只开放 Gemini 生成、模型目录与详情、本地估算 `countTokens`。生成请求独立检查 Antigravity 身份或已验证的标题请求特征，仍执行访问鉴权、风控和账户调度。客户端特征并非官方来源证明。生成内容不经下文的提示词处理；网关不重试、不自行续接、不记录正文，客户端仍可能重发。非流式仅调用上游原生接口。兼容性与限制见 [ADR 0011](docs/adr/0011-gemini-passthrough-mode.md)。
+
 ## 系统提示档位
 
 每个生成请求的系统指令由官方客户端的系统提示与客户端自己的系统提示组成，`SYSTEM_PROMPT` 决定官方部分的保留程度：
@@ -312,6 +318,7 @@ Google 会直接拒绝系统提示中含某些客户端身份句与说明文字�
 | `LISTEN` | 监听地址（公开 API、管理 API 与管理端） | `127.0.0.1:8017` |
 | `OPEN_UI` | 命令行版启动后是否用系统浏览器打开管理端（`true` 或 `false`，显式 `--open-ui` 优先） | 未设置（无启动参数时打开） |
 | `API_KEYS` | 公开 API key，逗号分隔 | 空 |
+| `GEMINI_PASSTHROUGH` | 仅开放 Gemini 透传模式；关闭时使用标准模式 | `false` |
 | `API_KEY_ACCOUNTS` | API key 绑定的账户（`key:账户\|账户`，逗号分隔） | 空 |
 | `API_KEY_NAMES` | API key 备注名（`key:备注名`，逗号分隔），在管理端显示 | 空 |
 | `AUTH_DIR` | 账户目录 | `auth` |

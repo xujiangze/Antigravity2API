@@ -132,7 +132,24 @@ func NewHandler(service antigravity.Service, options Options) http.Handler {
 	if options.MediaDir != "" {
 		root.Handle("GET /media/{file}", corsMiddleware(http.HandlerFunc(s.handleMedia)))
 	}
-	return root
+	// 透传使用独立的入口白名单，包含上传、媒体和 WebSocket 在内的其他路径不得落入标准处理器。
+	gemini := http.NewServeMux()
+	gemini.HandleFunc("GET /v1/models", geminiOr(s.handleGeminiModels, writeRouteNotFound))
+	gemini.HandleFunc("GET /v1/models/{model}", geminiOr(s.handleGeminiModel, writeRouteNotFound))
+	gemini.HandleFunc("GET /v1beta/models", s.handleGeminiModels)
+	gemini.HandleFunc("GET /v1beta/models/{model}", s.handleGeminiModel)
+	for _, prefix := range []string{"/v1", "/v1beta"} {
+		gemini.HandleFunc("POST "+prefix+"/models/{action}", s.handlePassthrough)
+	}
+	gemini.HandleFunc("/", writeRouteNotFound)
+	passthrough := corsMiddleware(bodyLimitMiddleware(browserOriginMiddleware(keys, authMiddleware(keys, decodeMiddleware(waitLaunchMiddleware(options.WaitLaunch, gemini))))))
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if antigravity.GeminiPassthrough(r.Context()) {
+			passthrough.ServeHTTP(w, r)
+			return
+		}
+		root.ServeHTTP(w, r)
+	})
 }
 
 // geminiOr 返回把以 Gemini API 方式鉴权的请求交给 gemini、其余交给 openai 的处理函数，供 /v1 下两个协议共用的路径

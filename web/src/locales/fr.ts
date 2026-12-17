@@ -940,6 +940,7 @@ export const messages: Catalog = {
     now: 'Maintenant',
   },
   requests: {
+    usageUnknown: 'Non communiqué',
     failCapacity:
       'Google n’a pas de capacité pour ce modèle pour le moment ; réessayez plus tard ou changez de modèle',
     failQuota: 'Le quota du compte est épuisé ; il redevient utilisable après la réinitialisation',
@@ -1074,6 +1075,11 @@ export const messages: Catalog = {
     upstreamUrl: 'URL amont',
   },
   settings: {
+    passthrough: 'Mode transparent Gemini',
+    passthroughHint:
+      'Seules les demandes de génération Gemini des clients Antigravity sont acceptées. Authentification, contrôle des risques et sélection du compte restent actifs, sans réécriture, nouvelle tentative ni stockage du contenu. Concerne les nouvelles demandes après enregistrement.',
+    standardOnly:
+      'Les options grisées ne s’appliquent qu’en mode standard. Les valeurs sont conservées.',
     title: 'Paramètres',
     sections: 'Sections des paramètres',
     service: 'Service',

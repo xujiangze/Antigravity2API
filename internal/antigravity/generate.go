@@ -660,12 +660,16 @@ func BuildEnvelope(project string, model CatalogModel, conversation Conversation
 	}
 	return Envelope{
 		Project:     project,
-		RequestID:   fmt.Sprintf("%s/%s/%d/%s/%d", requestTypeAgent, conversation.CascadeID, now.UnixMilli(), conversation.TrajectoryID, conversation.Step),
+		RequestID:   conversation.agentRequestID(now),
 		Request:     request,
 		Model:       model.ID,
 		UserAgent:   envelopeUserAgent,
 		RequestType: requestTypeAgent,
 	}, nil
+}
+
+func (c Conversation) agentRequestID(now time.Time) string {
+	return fmt.Sprintf("%s/%s/%d/%s/%d", requestTypeAgent, c.CascadeID, now.UnixMilli(), c.TrajectoryID, c.Step)
 }
 
 // labels 生成官方客户端随请求附带的 labels

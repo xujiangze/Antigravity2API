@@ -547,6 +547,14 @@ func (e *Engine) TestClientAdmission(userAgent, system string, rawIdentities *[]
 	return evaluateClientAdmission(list, bypass, userAgent, system), nil
 }
 
+// AdmitGemini 不继承标准模式的开关、可编辑白名单和 UA 豁免，也不保存未命中的系统提示。
+func AdmitGemini(system string, title bool) error {
+	if _, ok := matchClientIdentity(builtinClientIdentities, system); !ok && !title {
+		return &BlockedError{Kind: KindClientPrompt, Gate: GateClientPrompt, Keyword: clientPromptKeyword}
+	}
+	return nil
+}
+
 // Admit 执行客户端准入：开启准入 UA 豁免时先按标准 Antigravity UA 与触发词判定，未豁免时按原始系统提示的身份声明与身份白名单判定，未获准时写入待审清单
 // 返回是否为内部评审可放行的观察命中：仅记录模式返回 false 且不报错；拦截模式返回 BlockedError
 // 本判定不计设备违规，也不写入拒答缓存，且不受风控总开关影响

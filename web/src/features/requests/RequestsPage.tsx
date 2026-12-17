@@ -159,17 +159,23 @@ const RequestsTable = memo(function RequestsTable({
               {formatDuration(record.duration_ms, locale)}
             </Td>
             <Td label={m.tokens} className="text-right whitespace-nowrap max-sm:text-left">
-              {formatCompact(record.input_tokens, locale)}
-              <span className="text-foreground-subtle"> · </span>
-              <span className="text-success-text">
-                {formatCompact(record.cached_tokens, locale)}
-              </span>
-              <span className="text-foreground-subtle"> · </span>
-              {formatCompact(record.reasoning_tokens + record.reply_tokens, locale)}
+              {record.attempts?.[0]?.usage_unknown ? (
+                m.usageUnknown
+              ) : (
+                <>
+                  {formatCompact(record.input_tokens, locale)}
+                  <span className="text-foreground-subtle"> · </span>
+                  <span className="text-success-text">
+                    {formatCompact(record.cached_tokens, locale)}
+                  </span>
+                  <span className="text-foreground-subtle"> · </span>
+                  {formatCompact(record.reasoning_tokens + record.reply_tokens, locale)}
+                </>
+              )}
             </Td>
             <Td label={m.cost} className="text-right whitespace-nowrap max-sm:text-left">
               {record.cost_usd === null ? (
-                <Tooltip label={m.unpriced}>
+                <Tooltip label={record.attempts?.[0]?.usage_unknown ? m.usageUnknown : m.unpriced}>
                   <span className="text-foreground-muted">{m.none}</span>
                 </Tooltip>
               ) : (

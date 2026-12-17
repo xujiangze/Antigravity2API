@@ -869,6 +869,7 @@ export const messages = {
     now: '现在',
   },
   requests: {
+    usageUnknown: '未报告',
     failCapacity: 'Google 该模型暂时没有算力，稍后重试或换用其他模型',
     failQuota: '账户额度已用完，恢复后可再用',
     failPaced: '账户配速中，恢复后可再使用',
@@ -998,6 +999,10 @@ export const messages = {
     upstreamUrl: '上游地址',
   },
   settings: {
+    passthrough: 'Gemini 透传模式',
+    passthroughHint:
+      '仅接受 Antigravity 客户端的 Gemini 生成请求。保留鉴权、风控和账户调度；不改写内容、不重试、不保存正文。保存后仅影响新请求。',
+    standardOnly: '灰色选项仅在标准模式下生效。已保留原配置，切回后恢复。',
     title: '设置',
     sections: '设置分区',
     service: '服务',

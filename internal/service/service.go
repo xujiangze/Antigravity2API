@@ -313,7 +313,16 @@ func (s *Service) AllModels(ctx context.Context) ([]antigravity.Model, error) {
 }
 
 // ModelsFor 按账户顺序合并指定账户（accountID）与 API key 允许的账户（accounts）交集的公开目录；均为空时合并全部账户
-func (s *Service) ModelsFor(_ context.Context, accountID string, accounts []string) ([]antigravity.Model, error) {
+func (s *Service) ModelsFor(ctx context.Context, accountID string, accounts []string) ([]antigravity.Model, error) {
+	if antigravity.GeminiPassthrough(ctx) {
+		var models []antigravity.Model
+		for _, model := range s.geminiCatalog(accountID, accounts) {
+			item := model.Public()
+			item.Methods = []string{"generateContent", "streamGenerateContent", "countTokens"}
+			models = append(models, item)
+		}
+		return models, nil
+	}
 	return s.catalog(accountID, accounts, true)
 }
 

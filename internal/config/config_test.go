@@ -40,6 +40,7 @@ func TestSaveLoadRoundTrip(t *testing.T) {
 	cfg.LogLevel = "debug"
 	cfg.LogFile = false
 	cfg.RequestLogBodies = true
+	cfg.GeminiPassthrough = true
 	cfg.RoutingStrategy = "fill-first"
 	cfg.RequestTimeout = 90 * time.Minute
 	cfg.LogFormat = "text"
@@ -51,6 +52,9 @@ func TestSaveLoadRoundTrip(t *testing.T) {
 	loaded, err := Load(path)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if Default().GeminiPassthrough || !loaded.GeminiPassthrough || slices.Contains(RestartKeys, "GEMINI_PASSTHROUGH") {
+		t.Fatal("透传须显式启用、可持久化且无需重启")
 	}
 	if changed := cfg.Changed(loaded); len(changed) != 0 {
 		t.Fatalf("读回后不同的项: %v", changed)

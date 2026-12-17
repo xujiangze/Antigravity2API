@@ -249,20 +249,28 @@ function DetailBody({ detail }: { detail: RequestDetail }) {
           </Row>
         )}
         <Row label={m.tokenUsage}>
-          <DotList
-            items={[
-              m.input + ' ' + n(record.input_tokens),
-              m.cached + ' ' + n(record.cached_tokens),
-              m.reasoning + ' ' + n(record.reasoning_tokens),
-              m.reply + ' ' + n(record.reply_tokens),
-              m.total +
-                ' ' +
-                n(record.input_tokens + record.reasoning_tokens + record.reply_tokens),
-            ]}
-          />
+          {record.attempts?.[0]?.usage_unknown ? (
+            m.usageUnknown
+          ) : (
+            <DotList
+              items={[
+                m.input + ' ' + n(record.input_tokens),
+                m.cached + ' ' + n(record.cached_tokens),
+                m.reasoning + ' ' + n(record.reasoning_tokens),
+                m.reply + ' ' + n(record.reply_tokens),
+                m.total +
+                  ' ' +
+                  n(record.input_tokens + record.reasoning_tokens + record.reply_tokens),
+              ]}
+            />
+          )}
         </Row>
         <Row label={m.cost}>
-          {record.cost_usd === null ? m.unpriced : formatCost(record.cost_usd, locale)}
+          {record.attempts?.[0]?.usage_unknown
+            ? m.usageUnknown
+            : record.cost_usd === null
+              ? m.unpriced
+              : formatCost(record.cost_usd, locale)}
         </Row>
         {record.tool_calls > 0 && <Row label={m.toolCalls}>{n(record.tool_calls)}</Row>}
         <Row label={m.stream}>{record.stream ? m.yes : m.no}</Row>

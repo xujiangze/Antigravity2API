@@ -2,6 +2,7 @@ import { Code, KeyRound, Link2, Play, Sparkles } from 'lucide-react'
 
 import { Card, CardBody, CardHeader } from '@/components/ui/card'
 import { PageHeader } from '@/components/ui/page'
+import { Loading } from '@/components/ui/states'
 import { AddKeyButton, ApiKeyList, useApiKeys } from '@/features/connect/ApiKeys'
 import { CapabilityList } from '@/features/connect/CapabilityList'
 import { ClientConfigs } from '@/features/connect/ClientConfigs'
@@ -31,6 +32,28 @@ function KeysCard() {
 // ConnectPage 是接入页：三种协议的接口地址、API key 管理、按用途列出的能力与示例和各客户端的现成配置
 export function ConnectPage() {
   const m = useMessages('connect')
+  const config = useMessages('settings')
+  const app = useMessages('app')
+  const { settings } = useApiKeys()
+  if (settings.isPending) return <Loading label={app.loading} rows={3} />
+  if (settings.data?.values.GEMINI_PASSTHROUGH === 'true') {
+    return (
+      <>
+        <PageHeader title={m.title} />
+        <KeysCard />
+        <Card>
+          <CardHeader
+            icon={<Code size={16} aria-hidden />}
+            title={config.passthrough}
+            description={config.passthroughHint}
+          />
+          <CardBody>
+            <ClientConfigs passthrough />
+          </CardBody>
+        </Card>
+      </>
+    )
+  }
   return (
     <>
       <PageHeader title={m.title} />

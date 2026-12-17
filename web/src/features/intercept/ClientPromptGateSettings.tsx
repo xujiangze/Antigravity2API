@@ -32,6 +32,7 @@ export function ClientPromptGateSettings({
   onDirtyChange: (dirty: boolean) => void
 }) {
   const m = useMessages('intercept')
+  const config = useMessages('settings')
   const app = useMessages('app')
   const settings = useSettings()
   const save = useSaveSettings()
@@ -69,6 +70,7 @@ export function ClientPromptGateSettings({
   }
 
   const locked = settings.data.environment.includes('INTERCEPT_CLIENT_PROMPT')
+  const passthrough = settings.data.values.GEMINI_PASSTHROUGH === 'true'
   const mode = edit ?? saved
   const handleSave = () => {
     save.mutate(
@@ -86,56 +88,59 @@ export function ClientPromptGateSettings({
   }
 
   return (
-    <div className="flex flex-col gap-6">
-      <Card>
-        <CardHeader
-          icon={<ScanSearch size={18} aria-hidden />}
-          title={m.clientPromptTitle}
-          description={m.clientPromptDescription}
-          actions={
-            dirty ? (
-              <div className="flex items-center gap-2">
-                <Button
-                  size="sm"
-                  onClick={() => {
-                    setEdit(null)
-                  }}
-                >
-                  {m.discardChanges}
-                </Button>
-                <Button variant="primary" size="sm" loading={save.isPending} onClick={handleSave}>
-                  <Save size={15} aria-hidden />
-                  {m.savePolicy}
-                </Button>
-              </div>
-            ) : undefined
-          }
-        />
-        <CardBody className="flex flex-col">
-          <FormRow
-            id="intercept-client-prompt-mode"
-            label={m.clientPromptModeLabel}
-            hint={m.clientPromptModeHint}
-            tag={locked ? <Tag warning>{m.envLocked}</Tag> : undefined}
-          >
-            <Segmented
+    <>
+      {passthrough && <p className="text-sm text-foreground-muted">{config.standardOnly}</p>}
+      <div inert={passthrough} className="flex flex-col gap-6 inert:opacity-50">
+        <Card>
+          <CardHeader
+            icon={<ScanSearch size={18} aria-hidden />}
+            title={m.clientPromptTitle}
+            description={m.clientPromptDescription}
+            actions={
+              dirty ? (
+                <div className="flex items-center gap-2">
+                  <Button
+                    size="sm"
+                    onClick={() => {
+                      setEdit(null)
+                    }}
+                  >
+                    {m.discardChanges}
+                  </Button>
+                  <Button variant="primary" size="sm" loading={save.isPending} onClick={handleSave}>
+                    <Save size={15} aria-hidden />
+                    {m.savePolicy}
+                  </Button>
+                </div>
+              ) : undefined
+            }
+          />
+          <CardBody className="flex flex-col">
+            <FormRow
+              id="intercept-client-prompt-mode"
               label={m.clientPromptModeLabel}
-              value={mode}
-              onValueChange={(value) => {
-                if (!locked) setEdit(value)
-              }}
-              options={[
-                { value: 'off', label: m.clientPromptModeOff },
-                { value: 'observe', label: m.clientPromptModeObserve },
-                { value: 'enforce', label: m.clientPromptModeEnforce },
-              ]}
-            />
-          </FormRow>
-        </CardBody>
-      </Card>
-      <ClientUABypassCard onDraftChange={setUABypassDraft} />
-      <ClientIdentityEditor uaBypassDraft={uaBypassDraft} />
-      <PromptMissesTab />
-    </div>
+              hint={m.clientPromptModeHint}
+              tag={locked ? <Tag warning>{m.envLocked}</Tag> : undefined}
+            >
+              <Segmented
+                label={m.clientPromptModeLabel}
+                value={mode}
+                onValueChange={(value) => {
+                  if (!locked) setEdit(value)
+                }}
+                options={[
+                  { value: 'off', label: m.clientPromptModeOff },
+                  { value: 'observe', label: m.clientPromptModeObserve },
+                  { value: 'enforce', label: m.clientPromptModeEnforce },
+                ]}
+              />
+            </FormRow>
+          </CardBody>
+        </Card>
+        <ClientUABypassCard onDraftChange={setUABypassDraft} />
+        <ClientIdentityEditor uaBypassDraft={uaBypassDraft} />
+        <PromptMissesTab />
+      </div>
+    </>
   )
 }

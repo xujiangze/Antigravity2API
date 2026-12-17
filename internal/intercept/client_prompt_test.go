@@ -626,3 +626,29 @@ func TestClientAdmissionUABypass(t *testing.T) {
 		t.Fatalf("空触发词列表开启时标准 UA 应全部跳过准入: admitted=%t err=%v", admitted, err)
 	}
 }
+
+func TestGeminiAdmissionAndRefusalsKeepMetadataOnly(t *testing.T) {
+	engine := openClientPromptEngine(t, clientPromptPolicy(ClientPromptOff))
+	device, model, system := admitInput("private-system")
+	if AdmitGemini(system, false) == nil || AdmitGemini(officialAgy, false) != nil || engine.Overview().PromptMissCount != 0 {
+		t.Fatal("passthrough must not inherit disabled admission or store misses")
+	}
+	input := CheckInput{Device: device, Model: model, MetadataOnly: true, SanitizedSystem: system, SanitizedContents: []antigravity.Content{{Role: antigravity.RoleUser, Parts: []antigravity.Part{{Text: "private-user"}}}}}
+	prepared, _, err := engine.CheckTimed(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine.RecordUpstreamRefusal(device, model, prepared, UpstreamRefusal{Origin: OriginPromptFeedback, Code: "SAFETY"})
+	entries, total := engine.ListRefusals("", "", 10, 0)
+	if total != 1 || entries[0].Preview != "" || entries[0].Fingerprint == "" {
+		t.Fatalf("expected refusal fingerprint without preview: %+v", entries)
+	}
+	if _, _, err := engine.CheckTimed(input); err == nil {
+		t.Fatal("dropping previews must not disable the refusal cache")
+	}
+	for _, item := range engine.ListActiveDevices(10) {
+		if item.Preview != "" {
+			t.Fatal("device activity retained a prompt preview")
+		}
+	}
+}

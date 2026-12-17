@@ -115,7 +115,9 @@ type Attempt struct {
 	Superseded bool `json:"superseded,omitempty"`
 	// RequestBytes 是发往上游的请求正文字节数
 	RequestBytes int `json:"request_bytes,omitempty"`
-	// Usage 是被丢弃的尝试（重新生成或换账户前）中上游已给出的用量，计入记录的用量汇总
+	// UsageUnknown 区分透传响应缺失用量与上游明确报告的零用量。
+	UsageUnknown bool `json:"usage_unknown,omitempty"`
+	// Usage 是尝试中上游已给出且尚未由规范事件计入的用量，计入记录的用量汇总
 	Usage        *antigravity.Usage `json:"usage,omitempty"`
 	Request      []byte             `json:"-"`
 	RequestSize  int64              `json:"-"`

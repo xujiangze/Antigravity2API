@@ -261,6 +261,9 @@ func parameters(config antigravity.GenerationConfig) string {
 func (s *server) recordPublic(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		cfg := s.live.Load()
+		if cfg.GeminiPassthrough {
+			r = r.WithContext(antigravity.WithGeminiPassthrough(r.Context()))
+		}
 		key, authorized := "", true
 		if len(cfg.APIKeys) > 0 {
 			key, authorized = api.MatchedAPIKey(r, cfg.APIKeys)
@@ -278,17 +281,27 @@ func (s *server) recordPublic(next http.Handler) http.Handler {
 		started := time.Now()
 		id := logging.RequestID(r.Context())
 		device := intercept.ResolveDevice(r, key)
+		tier := cfg.SystemPrompt
+		if cfg.GeminiPassthrough {
+			tier = ""
+		}
 		trace := requestdb.NewTrace(started, requestdb.Row{
 			ID: id, ClientRequestID: r.Header.Get("X-Request-ID"), Protocol: protocolOf(r.URL.Path), Path: r.URL.Path,
-			APIKey: maskKey(key), ClientIP: cmp.Or(device.IP, clientIP(r)), UserAgent: r.UserAgent(), PromptTier: cfg.SystemPrompt,
+			APIKey: maskKey(key), ClientIP: cmp.Or(device.IP, clientIP(r)), UserAgent: r.UserAgent(), PromptTier: tier,
 		})
 		trace.Watch(s.events.begin)
-		api.DecodeBody(w, r)
-		request := &recordReader{ReadCloser: r.Body}
-		r.Body = request
+		var request recordReader
 		background := false
-		if !strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/") {
-			body, _ := io.ReadAll(request)
+		if cfg.GeminiPassthrough {
+			stream, model, _ := probe(r.URL.Path, nil)
+			trace.SetRequest(stream, model)
+		} else {
+			api.DecodeBody(w, r)
+			request.ReadCloser = r.Body
+			r.Body = &request
+		}
+		if !cfg.GeminiPassthrough && !strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/") {
+			body, _ := io.ReadAll(&request)
 			request.Close()
 			r.Body = io.NopCloser(bytes.NewReader(body))
 			var stream bool
@@ -304,8 +317,8 @@ func (s *server) recordPublic(next http.Handler) http.Handler {
 		defer cancel(nil)
 		active := &activeRequest{trace: trace, cancel: cancel, accounts: cfg.APIKeyAccounts[key], account: strings.TrimSpace(r.Header.Get(accountHeader))}
 		s.events.track(id, active)
-		capture := s.ledger.BodyCapture()
-		writer := &recordWriter{ResponseWriter: w, keep: capture}
+		capture := !cfg.GeminiPassthrough && s.ledger.BodyCapture()
+		writer := &recordWriter{ResponseWriter: w, keep: capture, metadataOnly: cfg.GeminiPassthrough}
 		ctx = intercept.WithDevice(requestdb.WithTrace(context.WithValue(ctx, activeKey{}, active), trace), device)
 		next.ServeHTTP(writer, r.WithContext(ctx))
 		active.relays.Wait()
@@ -315,7 +328,15 @@ func (s *server) recordPublic(next http.Handler) http.Handler {
 			cause = context.Cause(ctx)
 		}
 		entry := trace.Finish(time.Now(), status, cause, errorMessage(writer.data, status), capture)
-		if capture || entry.Row.ErrorPhase == "intercept" || requestdb.IsUpstreamRefusalVerdict(entry.Row.Intercept) || requestdb.IsShadowVerdict(entry.Row.Intercept) {
+		if cfg.GeminiPassthrough {
+			// 上游错误可回显用户文本；失败、观察命中也只能保留元数据。
+			entry.Upstream = nil
+			if entry.Row.State == requestdb.StateBlocked {
+				entry.Row.Error = "upstream blocked generation"
+			} else if entry.Row.Error != "" {
+				entry.Row.Error = http.StatusText(entry.Row.Status)
+			}
+		} else if capture || entry.Row.ErrorPhase == "intercept" || requestdb.IsUpstreamRefusalVerdict(entry.Row.Intercept) || requestdb.IsShadowVerdict(entry.Row.Intercept) {
 			entry.Body = &requestdb.Body{
 				Request: requestdb.TrimBody(request.data, request.size), RequestSize: request.size,
 				Response: requestdb.TrimBody(writer.data, writer.size), ResponseSize: writer.size,
@@ -326,9 +347,14 @@ func (s *server) recordPublic(next http.Handler) http.Handler {
 		s.events.end(id, entry.Row)
 		row := entry.Row
 		level, message := outcome(row.State)
-		text := fmt.Sprintf("%s | 状态=%d | 耗时=%s | 账户=%s | 模型=%s | 上游模型=%s | 输入=%d | 缓存=%d | 思考=%d | 回复=%d",
+		text := fmt.Sprintf("%s | 状态=%d | 耗时=%s | 账户=%s | 模型=%s | 上游模型=%s",
 			message, row.Status, (time.Duration(row.DurationMS) * time.Millisecond).String(), cmp.Or(row.Account, "-"), row.Model,
-			cmp.Or(row.UpstreamModel, "-"), row.InputTokens, row.CachedTokens, row.ReasoningTokens, row.ReplyTokens)
+			cmp.Or(row.UpstreamModel, "-"))
+		if len(row.Attempts) > 0 && row.Attempts[0].UsageUnknown {
+			text += " | 用量=未报告"
+		} else {
+			text += fmt.Sprintf(" | 输入=%d | 缓存=%d | 思考=%d | 回复=%d", row.InputTokens, row.CachedTokens, row.ReasoningTokens, row.ReplyTokens)
+		}
 		if row.Error != "" {
 			text += " | 错误=" + row.Error
 		}
@@ -426,10 +452,11 @@ func (reader *recordReader) Read(data []byte) (int, error) {
 // recordWriter 记录响应状态码，并在保存正文或响应为错误时复制前 64 KiB
 type recordWriter struct {
 	http.ResponseWriter
-	status int
-	keep   bool
-	data   []byte
-	size   int64
+	status       int
+	keep         bool
+	metadataOnly bool
+	data         []byte
+	size         int64
 }
 
 // WriteHeader 记录首个状态码
@@ -447,7 +474,7 @@ func (writer *recordWriter) Write(data []byte) (int, error) {
 	}
 	count, err := writer.ResponseWriter.Write(data)
 	writer.size += int64(count)
-	if writer.keep || writer.status >= http.StatusBadRequest {
+	if !writer.metadataOnly && (writer.keep || writer.status >= http.StatusBadRequest) {
 		writer.data = append(writer.data, data[:min(count, max(requestdb.BodyLimit-len(writer.data), 0))]...)
 	}
 	return count, err

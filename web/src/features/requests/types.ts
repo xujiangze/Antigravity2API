@@ -4,6 +4,7 @@ export type RequestState =
 
 // Attempt 对应 internal/requestdb 的 Attempt，status 为 0 表示连接失败，hedge 为首字超时后发起的备用请求，superseded 为另一方先返回首个上游事件后被取消的尝试
 interface Attempt {
+  usage_unknown?: boolean
   account: string
   url: string
   status: number
